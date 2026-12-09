@@ -438,11 +438,7 @@ func writeEditBody(node any, path []string, value any, overwrite, deleting bool)
 
 // Incoming headers are rule sources. Only explicitly written/copied headers are
 // forwarded; client credentials, cookies and unrelated headers stay at CPA.
-func applyCustomRequestRules(raw []byte, incoming http.Header, rules []requestEditRule) ([]byte, http.Header, error) {
-	var body map[string]any
-	if decodeEditJSON(raw, &body) != nil || body == nil {
-		return nil, nil, errors.New("请求体必须是 JSON 对象")
-	}
+func applyCustomRequestRules(body map[string]any, incoming http.Header, rules []requestEditRule) (http.Header, error) {
 	working := http.Header{}
 	names := make([]string, 0, len(incoming))
 	for name := range incoming {
@@ -459,11 +455,10 @@ func applyCustomRequestRules(raw []byte, incoming http.Header, rules []requestEd
 			continue
 		}
 		if err := applyRequestEditRule(body, working, outgoing, rule); err != nil {
-			return nil, nil, fmt.Errorf("规则 %d（%s）：%w", i+1, rule.Name, err)
+			return nil, fmt.Errorf("规则 %d（%s）：%w", i+1, rule.Name, err)
 		}
 	}
-	encoded, err := json.Marshal(body)
-	return encoded, outgoing, err
+	return outgoing, nil
 }
 
 func applyRequestEditRule(body map[string]any, working, outgoing http.Header, rule requestEditRule) error {
@@ -620,23 +615,35 @@ func setBuiltinDefault(root map[string]json.RawMessage, field string, value json
 }
 
 func editCompletionRequest(raw []byte, incoming http.Header, config *requestEditConfig) ([]byte, http.Header, error) {
-	return editCompletionRequestWithReport(raw, incoming, config, newRequestDropReport(incoming, ""))
+	return editCompletionRequestWithReport(raw, incoming, config, nil, newRequestDropReport(incoming, ""))
 }
 
-func editCompletionRequestWithReport(raw []byte, incoming http.Header, config *requestEditConfig, report *requestDropReport) ([]byte, http.Header, error) {
+func editCompletionRequestWithReport(raw []byte, incoming http.Header, config *requestEditConfig, pruning *imagePruningConfig, report *requestDropReport) ([]byte, http.Header, error) {
 	settings := cloneRequestEdit(config)
 	if err := validateRequestEditRules(settings.Rules); err != nil {
 		return nil, nil, err
 	}
-	body, err := transformRequestWithBuiltins(raw, "", "", settings.BuiltinEnabled)
+	mapped, err := transformRequestWithBuiltins(raw, "", "", settings.BuiltinEnabled)
 	if err != nil {
 		return nil, nil, err
 	}
-	body, headers, err := applyCustomRequestRules(body, incoming, settings.Rules)
-	if err == nil && autoDropEnabled(settings) {
-		body, err = dropIncompatibleRequestFields(body, report)
+	var body map[string]any
+	if err := decodeEditJSON(mapped, &body); err != nil {
+		return nil, nil, err
 	}
-	return body, headers, err
+	headers, err := applyCustomRequestRules(body, incoming, settings.Rules)
+	if err != nil {
+		return nil, nil, err
+	}
+	if autoDropEnabled(settings) {
+		filterRequestFields(body, mistralRequestSchema.Schemas[mistralRequestSchema.Root], "", report, 0)
+	}
+	report.ImagePruning, err = pruning.prune(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	encoded, err := json.Marshal(body)
+	return encoded, headers, err
 }
 
 func previewRequestEdit(raw []byte) ([]byte, error) {
@@ -664,7 +671,13 @@ func previewRequestEdit(raw []byte) ([]byte, error) {
 		headers[name] = values
 	}
 	report := newRequestDropReport(headers, "")
-	body, editedHeaders, err := editCompletionRequestWithReport(input.Body, headers, currentState().RequestEdit, report)
+	settings := currentState()
+	var route struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(input.Body, &route)
+	model, _ := settings.enabledModel(route.Model)
+	body, editedHeaders, err := editCompletionRequestWithReport(input.Body, headers, settings.RequestEdit, model.ImagePruning, report)
 	if err != nil {
 		return managementJSONStatus(400, map[string]string{"error": err.Error()})
 	}
@@ -675,7 +688,11 @@ func previewRequestEdit(raw []byte) ([]byte, error) {
 	if bytes.Equal(bytes.TrimSpace(content["stream"]), []byte("true")) {
 		editedHeaders.Set("Accept", "text/event-stream")
 	}
-	result, err := json.MarshalIndent(map[string]any{"body": json.RawMessage(body), "headers": editedHeaders, "dropped_count": report.Count, "dropped_fields": report.Fields}, "", "  ")
+	result, err := json.MarshalIndent(struct {
+		Body    json.RawMessage `json:"body"`
+		Headers http.Header     `json:"headers"`
+		*requestDropReport
+	}{body, editedHeaders, report}, "", "  ")
 	if err != nil {
 		return nil, err
 	}

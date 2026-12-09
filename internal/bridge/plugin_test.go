@@ -78,7 +78,7 @@ func TestFreshInstallReportsEmptySynchronizedState(t *testing.T) {
 func TestMappingRegistrationRenameAndCatalogSync(t *testing.T) {
 	isolatedState(t)
 	state.Keys = []apiKey{{ID: "key", Secret: "test", Enabled: true}}
-	response := managementCall(t, "POST", "/models", `{"client_model":"short","upstream_model":"long-upstream-name","enabled":true}`)
+	response := managementCall(t, "POST", "/models", `{"client_model":"short","upstream_model":"long-upstream-name"}`)
 	if response.StatusCode != 200 {
 		t.Fatal(string(response.Body))
 	}
@@ -93,7 +93,7 @@ func TestMappingRegistrationRenameAndCatalogSync(t *testing.T) {
 		}
 	}
 	id := currentState().Models[0].ID
-	response = managementCall(t, "POST", "/models", `{"id":"`+id+`","client_model":"renamed","upstream_model":"long-upstream-name","enabled":true}`)
+	response = managementCall(t, "POST", "/models", `{"id":"`+id+`","client_model":"renamed","upstream_model":"long-upstream-name"}`)
 	if response.StatusCode != 200 {
 		t.Fatal(string(response.Body))
 	}
@@ -116,6 +116,26 @@ func TestMappingRegistrationRenameAndCatalogSync(t *testing.T) {
 	raw, _ = staticModels(nil)
 	if response.StatusCode != 200 || strings.Contains(string(raw), "renamed") {
 		t.Fatal("deleted mapping remains registered")
+	}
+}
+
+func TestMappingEditPreservesListStatus(t *testing.T) {
+	isolatedState(t)
+	created := managementCall(t, "POST", "/models", `{"client_model":"alias","upstream_model":"first","enabled":false}`)
+	if created.StatusCode != http.StatusOK || currentState().Models[0].Enabled {
+		t.Fatal("explicitly disabled mapping was not saved")
+	}
+	id := currentState().Models[0].ID
+	for _, enabled := range []bool{true, false} {
+		update, _ := json.Marshal(map[string]any{"ids": []string{id}, "enabled": enabled})
+		if res := managementCall(t, "PATCH", "/models", string(update)); res.StatusCode != http.StatusOK {
+			t.Fatal(string(res.Body))
+		}
+		res := managementCall(t, "POST", "/models", `{"id":"`+id+`","client_model":"alias","upstream_model":"second"}`)
+		model := currentState().Models[0]
+		if res.StatusCode != http.StatusOK || model.UpstreamModel != "second" || model.Enabled != enabled {
+			t.Fatalf("editing after list toggle to %t: %+v, %s", enabled, model, res.Body)
+		}
 	}
 }
 

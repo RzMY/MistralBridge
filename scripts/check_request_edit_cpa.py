@@ -308,6 +308,57 @@ def run(args):
         assert preview["dropped_count"] == 1 and preview["dropped_fields"][0]["path"] == "/client_extension"
         passed("raw original import preserves discarded client fields and reproduces cleanup in preview")
 
+        api("/debug", {"enabled": False}, "PATCH")
+        model = next(m for m in api("/state")["models"] if m["id"] == "mock-model")
+
+        def set_image_pruning(**policy):
+            saved = api("/models", {**model, "image_pruning": policy}, "POST")
+            return next(m["image_pruning"] for m in saved["models"] if m["id"] == model["id"])
+
+        numbered = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": f"https://example.test/{i}.png"}}]} for i in range(41)]
+        assert chat(extra={"messages": numbered})["body"]["messages"] == numbered
+        defaults = set_image_pruning(enabled=True)
+        assert defaults == {"enabled": True, "strategy": "batch", "limit": 20, "batch_size": 10}
+        subprocess.run(["docker", "restart", container], check=True, stdout=subprocess.DEVNULL)
+        ready()
+        assert next(m for m in api("/state")["models"] if m["id"] == model["id"])["image_pruning"] == defaults
+        passed("legacy image pruning is off and batch defaults survive a restart")
+        previous = []
+        for total, dropped in [(20, 0), (21, 10), (22, 10), (30, 10), (31, 20), (41, 30)]:
+            stream = total % 2 == 0
+            messages = numbered[:total]
+            existing = {row["id"] for row in api("/logs")["logs"]}
+            sent = chat(stream, extra={"messages": messages})["body"]["messages"]
+            preview = api("/request-edit/preview", {"body": {"model": model["client_model"], "messages": messages}}, "POST")
+            row = wait_new_log(model["client_model"], stream, existing)
+            assert sent == preview["body"]["messages"] and sent[dropped:] == messages[dropped:]
+            assert all(m["content"] == [{"type": "text", "text": "[图片因数量上限已省略]"}] for m in sent[:dropped])
+            assert not row.get("debug_available") and preview.get("image_pruning") == row.get("image_pruning")
+            if dropped:
+                summary = row["image_pruning"]
+                assert (summary["total"], summary["kept"], summary["dropped"]) == (total, total - dropped, dropped)
+                assert len(summary["paths"]) == dropped and "example.test" not in json.dumps(summary)
+            if total in (22, 30):
+                assert previous == sent[:len(previous)], "appending images changed the batch prefix"
+            previous = sent
+        passed("20/21/22/30/31/41 images, stable batch prefix, preview and both executor logs")
+        urls = [message["content"][0]["image_url"]["url"] for message in numbered[:21]]
+        inputs = [{"role": "user", "content": [{"type": "input_image", "image_url": url} for url in urls]}]
+        for stream in (False, True):
+            sent = chat(stream, "responses", {"input": inputs})["body"]["messages"]
+            parts = sent[0]["content"]
+            assert [part["image_url"]["url"] for part in parts if part["type"] == "image_url"] == urls[10:]
+            assert sum(part.get("text") == "[图片因数量上限已省略]" for part in parts) == 10
+        passed("Responses input_image conversion and pruning in normal and streaming requests")
+        set_image_pruning(strategy="sliding_window", limit=4)
+        for stream in (False, True):
+            sent = chat(stream, extra={"messages": numbered})["body"]["messages"]
+            assert sent[-4:] == numbered[-4:] and all(m["content"][0]["type"] == "text" for m in sent[:-4])
+        assert not set_image_pruning(enabled=False)["enabled"]
+        assert chat(extra={"messages": numbered})["body"]["messages"] == numbered
+        api("/debug", {"enabled": True}, "PATCH")
+        passed("sliding window with custom limit and disabling pruning restore the requested image counts")
+
         if args.live_state:
             live_path = Path(args.live_state).resolve()
             live_hash = hashlib.sha256(live_path.read_bytes()).hexdigest()

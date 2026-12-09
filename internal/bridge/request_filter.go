@@ -50,10 +50,11 @@ type droppedRequestField struct {
 }
 
 type requestDropReport struct {
-	Count   int                   `json:"dropped_count"`
-	Fields  []droppedRequestField `json:"dropped_fields"`
-	bytes   int
-	secrets []string
+	Count        int                   `json:"dropped_count"`
+	Fields       []droppedRequestField `json:"dropped_fields"`
+	ImagePruning *imagePruningReport   `json:"image_pruning,omitempty"`
+	bytes        int
+	secrets      []string
 }
 
 const (
@@ -263,13 +264,4 @@ func filterRequestFields(value any, schema *requestFieldSchema, path string, rep
 			filterRequestFields(item, schema.Items, path+"/"+strconv.Itoa(i), report, depth+1)
 		}
 	}
-}
-
-func dropIncompatibleRequestFields(raw []byte, report *requestDropReport) ([]byte, error) {
-	var body map[string]any
-	if err := decodeEditJSON(raw, &body); err != nil {
-		return nil, err
-	}
-	filterRequestFields(body, mistralRequestSchema.Schemas[mistralRequestSchema.Root], "", report, 0)
-	return json.Marshal(body)
 }

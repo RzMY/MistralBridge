@@ -71,7 +71,7 @@ Linux release packages use Ubuntu 22.04 as their build baseline and support glib
 
 1. Open **Mistral Bridge** from the CPA / CPAMP sidebar. The standalone console path is `/v0/resource/plugins/mistral-bridge/console`.
 2. Go to **凭证管理 → 添加凭证** (Credentials → Add credential) and enter a Mistral key. The default API URL is `https://api.mistral.ai/v1`.
-3. Open **模型映射** (Model mappings), click **拉取目录** (Fetch catalog), then **添加映射** (Add mapping). Select an upstream model, enter the request model name, and set its state to **已启用** (Enabled).
+3. Open **模型映射** (Model mappings), click **拉取目录** (Fetch catalog), then **添加映射** (Add mapping). Select an upstream model, enter the request model name, and save. New mappings are enabled by default. Use the status switch in the list to disable or enable a mapping later.
 4. Wait for confirmation that CPA's model list has synchronized. Configure your client with CPA's API URL and client API key, then select the request model you configured.
 
 A fresh installation starts with empty credentials, catalog, mappings, and logs. Fetching the catalog updates upstream choices. Enabled mappings determine which models clients can use. When opening the console directly, connect with the management key for that panel.
@@ -97,6 +97,8 @@ Send a request to CPA's `/v1/chat/completions` with `model` set to `mistral-smal
 Request model names are used directly in CPA's model list and API calls. CPA selects among native credentials using its configured priority, weights and cooldown policy. Explicitly bound models are published only for that credential.
 
 A reasoning-effort mapping can use `high=medium, low=none`. Leaving it empty forwards the requested effort. Supported values depend on the upstream model.
+
+Each model mapping has an **超限时丢弃图片** (Prune excess images) switch, off by default. Enabling it sets a default limit of 20 images per request. Batch pruning drops the oldest images in groups of 10 by default. Requests with 21 through 30 images omit the same first 10, so appending images can reuse the prompt prefix. At 31 images, the first 20 are omitted. The sliding window strategy drops just enough to meet the limit. The mappings table shows the settings, and previews and request logs list pruned image positions.
 
 Open **请求编辑** (Request editing) to configure input transformations. For example, `seed` maps to `random_seed` and `max_completion_tokens` maps to `max_tokens`, preserving an existing non-null native value. Custom rules run after builtin mappings, before model and reasoning mappings, credentials, and request channels. Both completion paths use the same rules; saved changes apply without restarting. Incoming headers are rule sources and are only forwarded when explicitly set or copied by a rule.
 

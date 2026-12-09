@@ -85,15 +85,19 @@ func rateScope(key apiKey, model string) [32]byte {
 	return sha256.Sum256([]byte(base + "\x00" + key.Secret + "\x00" + model))
 }
 
-func (s *completionScheduler) prepare(settings pluginState, req rpcExecutorRequest, trace *requestTrace) (scheduledCompletion, error) {
-	var model modelMapping
-	for _, candidate := range settings.Models {
-		if candidate.Enabled && candidate.ClientModel == strings.TrimPrefix(req.Model, pluginID+"/") {
-			model = candidate
-			break
+func (settings pluginState) enabledModel(name string) (modelMapping, bool) {
+	name = strings.TrimPrefix(name, pluginID+"/")
+	for _, model := range settings.Models {
+		if model.Enabled && model.ClientModel == name {
+			return model, true
 		}
 	}
-	if model.ClientModel == "" {
+	return modelMapping{}, false
+}
+
+func (s *completionScheduler) prepare(settings pluginState, req rpcExecutorRequest, trace *requestTrace) (scheduledCompletion, error) {
+	model, ok := settings.enabledModel(req.Model)
+	if !ok {
 		return scheduledCompletion{}, &statusError{404, "Mistral model mapping was not found"}
 	}
 	key, err := selectedNativeKey(req)

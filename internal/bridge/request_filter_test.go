@@ -27,7 +27,7 @@ func TestAutoDropSchemaProjectionAndOpenPayloads(t *testing.T) {
 		"client_extension":{"nested":true}
 	}`
 	report := newRequestDropReport(nil, "")
-	body, _, err := editCompletionRequestWithReport([]byte(input), nil, nil, report)
+	body, _, err := editCompletionRequestWithReport([]byte(input), nil, nil, nil, report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestAutoDropSchemaProjectionAndOpenPayloads(t *testing.T) {
 func TestAutoDropDoesNotGuessInvalidValuesOrUnknownVariants(t *testing.T) {
 	input := []byte(`{"messages":[{"role":"future-role","content":"keep","extra":"keep"},{"role":"user","content":[{"type":"future-type","payload":{"extra":"keep"}}]}],"temperature":"invalid but present","tools":[{"type":"future-tool","extra":"keep"}],"metadata":{"anything":true},"client/option~x":9007199254740993}`)
 	report := newRequestDropReport(nil, "")
-	body, _, err := editCompletionRequestWithReport(input, nil, nil, report)
+	body, _, err := editCompletionRequestWithReport(input, nil, nil, nil, report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestAutoDropRunsAfterRulesAndCanBeDisabledIndependently(t *testing.T) {
 	}}
 	input := []byte(`{"messages":[],"seed":42,"client_limit":24,"client_tag":"desktop","user_deleted":true}`)
 	report := newRequestDropReport(nil, "")
-	body, headers, err := editCompletionRequestWithReport(input, nil, config, report)
+	body, headers, err := editCompletionRequestWithReport(input, nil, config, nil, report)
 	if err != nil || report.Count != 2 || !strings.Contains(string(body), `"max_tokens":24`) || !strings.Contains(string(body), `"metadata":{"client_tag":"desktop"}`) || headers.Get("X-Custom") != "keep" {
 		t.Fatalf("fallback did not run after custom rules: %s, %#v, %v", body, report, err)
 	}
@@ -89,14 +89,14 @@ func TestAutoDropRunsAfterRulesAndCanBeDisabledIndependently(t *testing.T) {
 	disabled := false
 	config.AutoDropIncompatible = &disabled
 	report = newRequestDropReport(nil, "")
-	body, _, err = editCompletionRequestWithReport(input, nil, config, report)
+	body, _, err = editCompletionRequestWithReport(input, nil, config, nil, report)
 	if err != nil || report.Count != 0 || !strings.Contains(string(body), `"custom_added":true`) || !strings.Contains(string(body), `"random_seed":42`) {
 		t.Fatal("disabling the fallback changed builtins or custom rules")
 	}
 	config.BuiltinEnabled = false
 	config.AutoDropIncompatible = nil
 	report = newRequestDropReport(nil, "")
-	body, _, err = editCompletionRequestWithReport(input, nil, config, report)
+	body, _, err = editCompletionRequestWithReport(input, nil, config, nil, report)
 	if err != nil || strings.Contains(string(body), `"seed":`) || strings.Contains(string(body), `"random_seed":`) || report.Count != 3 {
 		t.Fatal("builtin and auto-drop switches were coupled")
 	}
@@ -144,7 +144,7 @@ func TestAutoDropDetailsAreBoundedRedactedAndUTF8(t *testing.T) {
 	incoming := http.Header{"Authorization": {"Bearer client-key"}, "X-Api-Key": {"header-secret"}}
 	report := newRequestDropReport(incoming, "mistral-key")
 	input := []byte(`{"messages":[],"client_extension":{"value":"mistral-key and client-key and header-secret","password":"private","nested":{"api_key":"private"},"allowed":42},"custom_secret":"private"}`)
-	_, _, err := editCompletionRequestWithReport(input, incoming, nil, report)
+	_, _, err := editCompletionRequestWithReport(input, incoming, nil, nil, report)
 	if err != nil {
 		t.Fatal(err)
 	}

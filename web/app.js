@@ -41,6 +41,7 @@
   };
   const ruleActions = { set: "设置值", copy: "复制字段", move: "移动字段", delete: "删除字段" };
   const selectedModels = new Set();
+  const defaultImagePruning = { enabled: false, limit: 20, strategy: "batch", batch_size: 10 };
   const refreshingKeys = new Set();
   const switchingKeys = new Set();
       function readSessionKey() {
@@ -397,6 +398,12 @@
     const remaining = log.dropped_count > fields.length ? `<div class="sub">另有 ${number(log.dropped_count - fields.length)} 项未展示，明细已达到保留上限。</div>` : "";
     return `<details class="log-dropped"><summary>自动丢弃 ${number(log.dropped_count)} 项</summary>${items}${remaining}</details>`;
   }
+  function imagePruningLogHTML(report) {
+    if (!report) return "";
+    const paths = report.paths.map(path => `<div><code>${escapeHTML(path)}</code></div>`).join("");
+    const remaining = report.dropped - report.paths.length;
+    return `<details class="log-dropped"><summary>图片 ${number(report.total)} 张，保留 ${number(report.kept)} 张</summary><div class="sub">已省略最早的 ${number(report.dropped)} 张</div>${paths}${remaining > 0 ? `<div class="sub">另有 ${number(remaining)} 个位置未展示</div>` : ""}</details>`;
+  }
   async function loadLogs() {
     const query = logQuery();
     logsController?.abort();
@@ -418,7 +425,7 @@
       <td class="nowrap">${escapeHTML(new Date(log.created_at).toLocaleDateString("zh-CN"))}<div class="sub">${escapeHTML(new Date(log.created_at).toLocaleTimeString("zh-CN", {hour12:false}))}${log.stream ? " · 流式" : ""}</div></td>
       <td class="mono model-cell">${escapeHTML(log.model)}</td><td class="mono model-cell">${escapeHTML(log.upstream_model || "—")}</td>
       <td><span class="badge">${escapeHTML(log.thinking || "默认")}</span></td>
-      <td><span class="badge ${log.status === "error" ? "error" : "success"}">${log.status === "error" ? "失败" : "成功"}${log.http_status ? ` · ${Number(log.http_status)}` : ""}</span>${log.error ? `<details class="log-error"><summary>错误详情</summary>${escapeHTML(log.error)}</details>` : ""}${droppedFieldsHTML(log)}</td>
+      <td><span class="badge ${log.status === "error" ? "error" : "success"}">${log.status === "error" ? "失败" : "成功"}${log.http_status ? ` · ${Number(log.http_status)}` : ""}</span>${log.error ? `<details class="log-error"><summary>错误详情</summary>${escapeHTML(log.error)}</details>` : ""}${droppedFieldsHTML(log)}${imagePruningLogHTML(log.image_pruning)}</td>
       <td>${escapeHTML(log.key_label || "—")}<div class="sub mono">${escapeHTML(log.key_masked || "")}</div></td>
       <td class="nowrap">${duration(log.first_token_ms)}</td><td class="nowrap">${duration(log.duration_ms)}</td>
       <td class="nowrap">${log.usage_known || log.input_tokens || log.output_tokens ? `${number(log.total_tokens || (log.input_tokens || 0) + (log.output_tokens || 0))}<div class="sub">输入 ${number(log.input_tokens)} · 输出 ${number(log.output_tokens)}</div><div class="sub">缓存 ${log.cached_tokens == null ? "—" : number(log.cached_tokens)}</div>` : "—"}</td>
@@ -643,14 +650,20 @@
     const query = $("modelSearch").value.trim().toLowerCase(), status = $("modelStatus").value;
     return snapshot.models.filter(model => `${model.client_model} ${model.upstream_model}`.toLowerCase().includes(query) && (!status || model.enabled === (status === "enabled")));
   }
+  function imagePruningCell(saved) {
+    const config = saved || defaultImagePruning;
+    const batch = config.strategy === "batch";
+    const parameters = `上限 ${number(config.limit)} 张` + (batch ? ` · 每批 ${number(config.batch_size)} 张` : "");
+    return `${config.enabled ? "已启用" : "已关闭"} · ${batch ? "批量裁剪" : "滑动窗口"}<div class="sub">${parameters}</div>`;
+  }
   function renderModels() {
     const rows = visibleModels(), existing = new Set(snapshot.models.map(model => model.id));
     for (const id of selectedModels) if (!existing.has(id)) selectedModels.delete(id);
     $("modelCount").textContent = `${snapshot.models.filter(model => model.enabled).length} 个已启用 · ${rows.length} 个映射`;
     $("modelRows").innerHTML = rows.length ? rows.map(model => {
       const key = snapshot.keys.find(item => item.id === model.key_id);
-      return `<tr><td><input type="checkbox" data-select-model="${escapeHTML(model.id)}" aria-label="选择 ${escapeHTML(model.client_model)}" ${selectedModels.has(model.id) ? "checked" : ""}></td><td class="mono model-cell">${escapeHTML(model.client_model)}</td><td class="mono model-cell">${escapeHTML(model.upstream_model)}</td><td class="mono">${escapeHTML(model.thinking_map || "自动传递")}</td><td>${escapeHTML(key?.label || "自动选择")}</td><td><button class="switch" role="switch" aria-label="启用 ${escapeHTML(model.client_model)}" aria-checked="${model.enabled}" data-toggle-model="${escapeHTML(model.id)}" type="button"><span class="switch-track"></span>${model.enabled ? "已启用" : "未启用"}</button></td><td><div class="actions"><button class="btn small" data-edit-model="${escapeHTML(model.id)}" type="button">编辑</button><button class="btn small btn-danger" data-delete-model="${escapeHTML(model.id)}" type="button">删除</button></div></td></tr>`;
-    }).join("") : '<tr><td colspan="7" class="empty"><strong>暂无匹配映射</strong>拉取上游目录后，添加需要使用的模型。</td></tr>';
+      return `<tr><td><input type="checkbox" data-select-model="${escapeHTML(model.id)}" aria-label="选择 ${escapeHTML(model.client_model)}" ${selectedModels.has(model.id) ? "checked" : ""}></td><td class="mono model-cell">${escapeHTML(model.client_model)}</td><td class="mono model-cell">${escapeHTML(model.upstream_model)}</td><td class="mono">${escapeHTML(model.thinking_map || "自动传递")}</td><td class="nowrap">${imagePruningCell(model.image_pruning)}</td><td>${escapeHTML(key?.label || "自动选择")}</td><td><button class="switch" role="switch" aria-label="启用 ${escapeHTML(model.client_model)}" aria-checked="${model.enabled}" data-toggle-model="${escapeHTML(model.id)}" type="button"><span class="switch-track"></span>${model.enabled ? "已启用" : "未启用"}</button></td><td><div class="actions"><button class="btn small" data-edit-model="${escapeHTML(model.id)}" type="button">编辑</button><button class="btn small btn-danger" data-delete-model="${escapeHTML(model.id)}" type="button">删除</button></div></td></tr>`;
+    }).join("") : '<tr><td colspan="8" class="empty"><strong>暂无匹配映射</strong>拉取上游目录后，添加需要使用的模型。</td></tr>';
     $("catalogHint").textContent = `目录中有 ${snapshot.catalog.length} 个模型。拉取目录后，添加需要使用的映射，客户端使用“请求模型”名称。`;
     updateSelection();
   }
@@ -689,15 +702,35 @@
     $("modelForm").reset(); $("mappingId").value = model?.id || "";
     $("upstreamModel").value = model?.upstream_model || ""; $("clientModel").value = model?.client_model || "";
     $("thinkingMap").value = model?.thinking_map || ""; $("mappingKey").value = model?.key_id || "";
-    $("mappingEnabled").checked = model ? model.enabled : true;
-    updateMappingEnabledLabel();
+    const pruning = model?.image_pruning || defaultImagePruning;
+    $("imagePruningLimit").value = pruning.limit;
+    $("imagePruningStrategy").value = pruning.strategy;
+    $("imagePruningBatch").value = pruning.batch_size;
+    $("imagePruningToggle").setAttribute("aria-checked", String(pruning.enabled));
+    updateImagePruningFields();
     $("modelDialogTitle").textContent = model ? "编辑模型映射" : "添加模型映射";
     $("modelError").textContent = ""; $("modelDialog").showModal();
   }
-  function updateMappingEnabledLabel() {
-    $("mappingEnabledLabel").textContent = $("mappingEnabled").checked ? "已启用" : "未启用";
+  function updateImagePruningFields() {
+    const toggle = $("imagePruningToggle");
+    const enabled = toggle.getAttribute("aria-checked") === "true";
+    const batch = $("imagePruningStrategy").value === "batch";
+    toggle.lastElementChild.textContent = enabled ? "已启用" : "已关闭";
+    $("imagePruningFields").hidden = !enabled;
+    $("imagePruningLimit").disabled = !enabled;
+    $("imagePruningStrategy").disabled = !enabled;
+    $("imagePruningBatchField").hidden = !batch;
+    $("imagePruningBatch").disabled = !enabled || !batch;
+    $("imagePruningBatch").max = $("imagePruningLimit").value;
+    $("imagePruningHint").textContent = batch ? "超限时整批省略最早的图片，后续追加图片可沿用同一段历史前缀。" : "超限时逐张省略最早的图片，始终保留上限内最新的图片。";
   }
-  $("mappingEnabled").addEventListener("change", updateMappingEnabledLabel);
+  $("imagePruningToggle").addEventListener("click", event => {
+    const toggle = event.currentTarget;
+    toggle.setAttribute("aria-checked", String(toggle.getAttribute("aria-checked") !== "true"));
+    updateImagePruningFields();
+  });
+  $("imagePruningStrategy").addEventListener("change", updateImagePruningFields);
+  $("imagePruningLimit").addEventListener("input", updateImagePruningFields);
   $("proxyUrl").addEventListener("input", () => { $("proxyUrl").dataset.dirty = "true"; $("proxyError").textContent = ""; });
   $("proxyForm").addEventListener("submit", event => {
     event.preventDefault();
@@ -795,12 +828,19 @@
   $("modelForm").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget;
-    const model = { id: $("mappingId").value, client_model: $("clientModel").value.trim(), upstream_model: $("upstreamModel").value.trim(), thinking_map: $("thinkingMap").value.trim(), key_id: $("mappingKey").value, enabled: $("mappingEnabled").checked };
+    const model = { id: $("mappingId").value, client_model: $("clientModel").value.trim(), upstream_model: $("upstreamModel").value.trim(), thinking_map: $("thinkingMap").value.trim(), key_id: $("mappingKey").value };
+    const pruning = { enabled: $("imagePruningToggle").getAttribute("aria-checked") === "true" };
+    if (pruning.enabled) {
+      pruning.limit = $("imagePruningLimit").valueAsNumber;
+      pruning.strategy = $("imagePruningStrategy").value;
+      if (pruning.strategy === "batch") pruning.batch_size = $("imagePruningBatch").valueAsNumber;
+    }
+    model.image_pruning = pruning;
     await busy(form.querySelector('[type="submit"]'), async () => {
       $("modelError").textContent = "";
       try { await api("/models", jsonOptions("POST", model)); }
       catch (error) { $("modelError").textContent = error.message; return; }
-      $("modelDialog").close(); await loadState(); await publishModels();
+      $("modelDialog").close(); invalidatePreviewResult(); await loadState(); await publishModels();
     });
   });
   $("addKey").addEventListener("click", () => openKey());

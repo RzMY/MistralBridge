@@ -62,12 +62,13 @@ type apiKey struct {
 }
 
 type modelMapping struct {
-	ID            string `json:"id"`
-	ClientModel   string `json:"client_model"`
-	UpstreamModel string `json:"upstream_model"`
-	ThinkingMap   string `json:"thinking_map,omitempty"`
-	KeyID         string `json:"key_id,omitempty"`
-	Enabled       bool   `json:"enabled"`
+	ID            string              `json:"id"`
+	ClientModel   string              `json:"client_model"`
+	UpstreamModel string              `json:"upstream_model"`
+	ThinkingMap   string              `json:"thinking_map,omitempty"`
+	ImagePruning  *imagePruningConfig `json:"image_pruning,omitempty"`
+	KeyID         string              `json:"key_id,omitempty"`
+	Enabled       bool                `json:"enabled"`
 }
 
 type RequestLog struct {
@@ -91,6 +92,7 @@ type RequestLog struct {
 	ExecutorRequestAvailable bool                  `json:"executor_request_available,omitempty"`
 	DroppedCount             int                   `json:"dropped_count,omitempty"`
 	DroppedFields            []droppedRequestField `json:"dropped_fields,omitempty"`
+	ImagePruning             *imagePruningReport   `json:"image_pruning,omitempty"`
 	DurationMS               int64                 `json:"duration_ms"`
 	InputTokens              int                   `json:"input_tokens,omitempty"`
 	OutputTokens             int                   `json:"output_tokens,omitempty"`
@@ -700,10 +702,16 @@ func modelRevision(models []modelMapping) string {
 }
 
 func saveMapping(body []byte) ([]byte, error) {
-	var model modelMapping
-	if json.Unmarshal(body, &model) != nil {
+	var input struct {
+		modelMapping
+		Enabled      *bool           `json:"enabled"`
+		ImagePruning json.RawMessage `json:"image_pruning"`
+	}
+	if json.Unmarshal(body, &input) != nil {
 		return managementJSONStatus(400, map[string]string{"error": "模型映射参数无效"})
 	}
+	model := input.modelMapping
+	model.Enabled = true
 	model.ClientModel = strings.TrimPrefix(strings.TrimSpace(model.ClientModel), pluginID+"/")
 	model.UpstreamModel = strings.TrimSpace(model.UpstreamModel)
 	if model.ClientModel == "" || model.UpstreamModel == "" {
@@ -714,10 +722,15 @@ func saveMapping(body []byte) ([]byte, error) {
 		for i, existing := range s.Models {
 			if existing.ID == model.ID {
 				index = i
+				model.Enabled = existing.Enabled
+				model.ImagePruning = existing.ImagePruning
 			}
 			if existing.ClientModel == model.ClientModel && existing.ID != model.ID {
 				return &statusError{409, "请求模型名称已存在"}
 			}
+		}
+		if input.Enabled != nil {
+			model.Enabled = *input.Enabled
 		}
 		if model.KeyID != "" {
 			found := false
@@ -730,6 +743,11 @@ func saveMapping(body []byte) ([]byte, error) {
 				return &statusError{400, "绑定凭证不存在"}
 			}
 		}
+		config, err := model.ImagePruning.updated(input.ImagePruning)
+		if err != nil {
+			return &statusError{400, err.Error()}
+		}
+		model.ImagePruning = config
 		if model.ID == "" {
 			model.ID = randomID()
 			s.Models = append(s.Models, model)

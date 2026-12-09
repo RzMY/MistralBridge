@@ -97,7 +97,9 @@ tbody tr:hover { background:color-mix(in srgb,var(--soft) 55%,transparent); }
 .switch[aria-checked="true"] .switch-track { background:var(--accent); }
 .switch[aria-checked="true"] .switch-track::after { transform:translateX(13px); }
 .model-toolbar { margin-bottom:16px; }
-.model-table { min-width:800px; }
+.model-table { min-width:950px; }
+.image-pruning-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:12px; }
+.image-pruning-fields small { grid-column:1 / -1; }
 .model-table input[type="checkbox"] { margin:0; }
 .notice { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; margin-bottom:14px; border:1px solid var(--line); border-radius:7px; color:var(--warning); background:var(--surface); font-size:12px; }
 .hint { color:var(--muted); font-size:12px; margin:12px 0 0; }

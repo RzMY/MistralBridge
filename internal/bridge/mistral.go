@@ -434,7 +434,7 @@ func applyKeyChannel(raw []byte, key apiKey) ([]byte, error) {
 
 func prepareCompletionRequest(req rpcExecutorRequest, key apiKey, model modelMapping, config *requestEditConfig) ([]byte, http.Header, *requestDropReport, error) {
 	drops := newRequestDropReport(req.Headers, key.Secret)
-	body, headers, err := editCompletionRequestWithReport(req.Payload, req.Headers, config, drops)
+	body, headers, err := editCompletionRequestWithReport(req.Payload, req.Headers, config, model.ImagePruning, drops)
 	if err == nil {
 		body, err = transformRequestWithBuiltins(body, model.UpstreamModel, model.ThinkingMap, false)
 	}

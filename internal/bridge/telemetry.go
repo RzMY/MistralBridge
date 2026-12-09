@@ -96,6 +96,7 @@ func (t *requestTrace) recordDroppedFields(report *requestDropReport) {
 	if report != nil {
 		t.entry.DroppedCount = report.Count
 		t.entry.DroppedFields = append([]droppedRequestField(nil), report.Fields...)
+		t.entry.ImagePruning = report.ImagePruning
 	}
 }
 
