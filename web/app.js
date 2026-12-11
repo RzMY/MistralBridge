@@ -1,4 +1,5 @@
 (() => {
+  const { t, setText, systemMessage } = BridgeI18n;
   const $ = id => document.getElementById(id);
   const apiRoot = "/v0/management/plugins/mistral-bridge";
   const sessionKeyName = "mistral-bridge-management-key";
@@ -11,6 +12,7 @@
   let range = "all";
   let page = 1;
   let totalPages = 1;
+  let lastLogs, lastUsage, lastDebugRecords;
   let logsController;
   let usageController;
   let retentionSettings;
@@ -28,7 +30,7 @@
   let previewInputRevision = 0;
   let previewRun = 0;
   let previewImportRun = 0;
-	let previewSourceFormat = "";
+  let previewSourceFormat = "";
   let previewDebugPage = 1;
   let previewDebugPages = 1;
   let previewDebugController;
@@ -94,18 +96,22 @@
   function escapeHTML(value) {
     return String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
   }
-  const number = value => Number(value || 0).toLocaleString("zh-CN");
+  const number = value => Number(value || 0).toLocaleString(BridgeI18n.locale);
   const duration = value => value == null ? "—" : `${(Number(value) / 1000).toFixed(2)} s`;
-  const dateText = value => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  const dateText = value => value ? new Date(value).toLocaleString(BridgeI18n.locale, { hourCycle: "h23" }) : "—";
+  function setError(element, message) {
+    setText(element, () => systemMessage(message));
+  }
   function notify(message, error = false) {
-    $("toast").textContent = message;
+    if (error) setError($("toast"), message);
+    else setText($("toast"), message);
     $("toast").className = `toast${error ? " error-text" : ""}`;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $("toast").classList.add("hidden"), error ? 6000 : 2800);
   }
   function showError(error) {
     if (error.name === "AbortError") return;
-    $("pageError").textContent = error.message;
+    setError($("pageError"), error.message);
     $("pageError").classList.remove("hidden");
   }
   async function request(path, options = {}, raw = false) {
@@ -138,7 +144,7 @@
     try {
       await loadState();
       $("authGate").classList.add("hidden"); $("app").classList.remove("hidden");
-    } catch (error) { $("authError").textContent = error.message; showAuth(); return; }
+    } catch (error) { setError($("authError"), error.message); showAuth(); return; }
     showView("usage");
   }
   async function loadState() {
@@ -146,7 +152,7 @@
     snapshot.keys ||= []; snapshot.models ||= []; snapshot.catalog ||= [];
     snapshot.debug_mode = Boolean(snapshot.debug_mode);
     snapshot.proxy_url ||= "";
- snapshot.proxies ||= [];
+    snapshot.proxies ||= [];
     snapshot.request_edit ||= { builtin_enabled: true, auto_drop_incompatible: true, rules: [] };
     snapshot.request_edit.auto_drop_incompatible ??= true;
     snapshot.request_edit.rules ||= [];
@@ -155,10 +161,13 @@
     $("debugModeToggle").setAttribute("aria-checked", String(snapshot.debug_mode));
     renderKeys(); renderModels();
     $("catalogOptions").innerHTML = snapshot.catalog.map(model => `<option value="${escapeHTML(model)}"></option>`).join("");
-    const keyValue = $("mappingKey").value;
-    $("mappingKey").innerHTML = '<option value="">由 CPA 自动调度</option>' + snapshot.keys.map(key => `<option value="${escapeHTML(key.id)}">${escapeHTML(key.label)} · ${escapeHTML(key.masked)}</option>`).join("");
-    $("mappingKey").value = keyValue;
+    renderMappingKeys();
     $("publishNotice").classList.toggle("hidden", snapshot.models_revision === snapshot.published_revision);
+  }
+  function renderMappingKeys() {
+    const keyValue = $("mappingKey").value;
+    $("mappingKey").innerHTML = `<option value="">${t("由 CPA 自动调度")}</option>` + snapshot.keys.map(key => `<option value="${escapeHTML(key.id)}">${escapeHTML(key.label)} · ${escapeHTML(key.masked)}</option>`).join("");
+    $("mappingKey").value = keyValue;
   }
   function showView(name) {
     document.querySelectorAll("[data-page]").forEach(element => { element.hidden = element.dataset.page !== name; });
@@ -173,16 +182,16 @@
   function proxyAddress(value) {
  try { const url = new URL(value); if (url.username || url.password) { url.username="***";url.password=""; } return url.href.replace(/\/$/, ""); } catch { return value; }
  }
- function renderProxy() {
- $("proxyPoolList").innerHTML = (snapshot.proxies || []).length ? snapshot.proxies.map(proxy => {
- const used = snapshot.keys.filter(key => key.proxy_mode === "pool" && key.proxy_id === proxy.id).length;
- return `<div class="proxy-pool-row"><div><strong>${escapeHTML(proxy.name)}</strong><div class="sub mono">${escapeHTML(proxyAddress(proxy.url))}</div><div class="sub">${used} 个凭证正在使用</div></div><div class="actions"><button class="btn small" type="button" data-edit-proxy="${escapeHTML(proxy.id)}">编辑</button><button class="btn small btn-danger" type="button" data-delete-proxy="${escapeHTML(proxy.id)}">删除</button></div></div>`;
- }).join("") : '<div class="empty">尚未添加代理。添加后可在凭证中选择。</div>';
+  function renderProxy() {
+    $("proxyPoolList").innerHTML = (snapshot.proxies || []).length ? snapshot.proxies.map(proxy => {
+      const used = snapshot.keys.filter(key => key.proxy_mode === "pool" && key.proxy_id === proxy.id).length;
+      return `<div class="proxy-pool-row"><div><strong>${escapeHTML(proxy.name)}</strong><div class="sub mono">${escapeHTML(proxyAddress(proxy.url))}</div><div class="sub">${t("{0} 个凭证正在使用", used)}</div></div><div class="actions"><button class="btn small" type="button" data-edit-proxy="${escapeHTML(proxy.id)}">${t("编辑")}</button><button class="btn small btn-danger" type="button" data-delete-proxy="${escapeHTML(proxy.id)}">${t("删除")}</button></div></div>`;
+    }).join("") : `<div class="empty">${t("尚未添加代理。添加后可在凭证中选择。")}</div>`;
     // Background quota refreshes must not overwrite an unsaved proxy edit.
     if (!$("proxyForm").contains(document.activeElement) && $("proxyUrl").dataset.dirty !== "true") {
       $("proxyUrl").value = snapshot.proxy_url;
     }
-    $("proxyStatus").textContent = snapshot.proxy_url === "direct" ? "默认直连" : snapshot.proxy_url ? "默认代理已配置" : "沿用 CPA 全局配置";
+    $("proxyStatus").textContent = snapshot.proxy_url === "direct" ? t("默认直连") : snapshot.proxy_url ? t("默认代理已配置") : t("沿用 CPA 全局配置");
     $("proxyStatus").classList.toggle("success", Boolean(snapshot.proxy_url));
   }
   async function saveProxy(proxyUrl) {
@@ -196,8 +205,8 @@
       $("proxyUrl").value = snapshot.proxy_url;
       delete $("proxyUrl").dataset.dirty;
       await loadState();
-      notify(snapshot.proxy_url ? "默认代理已保存，将应用于未配置独立代理的凭证" : "已恢复沿用 CPA 的代理配置");
-    } catch (error) { $("proxyError").textContent = error.message; }
+      notify(() => snapshot.proxy_url ? t("默认代理已保存，将应用于未配置独立代理的凭证") : t("已恢复沿用 CPA 的代理配置"));
+    } catch (error) { setError($("proxyError"), error.message); }
     finally {
       controls.forEach(control => { control.disabled = false; });
       $("proxyForm").removeAttribute("aria-busy");
@@ -207,19 +216,19 @@
     const config = snapshot.request_edit;
     const toggle = $("builtinMappingsToggle");
     toggle.setAttribute("aria-checked", String(config.builtin_enabled));
-    toggle.querySelector("span:last-child").textContent = config.builtin_enabled ? "已启用" : "已关闭";
+    toggle.querySelector("span:last-child").textContent = config.builtin_enabled ? t("已启用") : t("已关闭");
     const dropToggle = $("autoDropToggle");
     dropToggle.setAttribute("aria-checked", String(config.auto_drop_incompatible));
-    dropToggle.querySelector("span:last-child").textContent = config.auto_drop_incompatible ? "已启用" : "已关闭";
-    $("requestRuleCount").textContent = `${config.rules.length} 条规则 · ${config.rules.filter(rule => rule.enabled).length} 条启用`;
-    const fieldText = (scope, path) => `<div class="sub">${scope === "header" ? "标头" : "请求体"}</div><span class="mono">${escapeHTML(path)}</span>`;
+    dropToggle.querySelector("span:last-child").textContent = config.auto_drop_incompatible ? t("已启用") : t("已关闭");
+    $("requestRuleCount").textContent = t("{0} 条规则 · {1} 条启用", config.rules.length, config.rules.filter(rule => rule.enabled).length);
+    const fieldText = (scope, path) => `<div class="sub">${scope === "header" ? t("标头") : t("请求体")}</div><span class="mono">${escapeHTML(path)}</span>`;
     $("requestRuleRows").innerHTML = config.rules.length ? config.rules.map((rule, index) => {
       const source = rule.action === "set" ? `<span class="mono">${escapeHTML((rule.value_json || "").slice(0, 120))}</span>` : rule.action === "delete" ? "—" : fieldText(rule.source, rule.from);
-      return `<tr><td><div class="rule-order"><span>${index + 1}</span><button class="btn small" type="button" data-rule-up="${escapeHTML(rule.id)}" aria-label="上移规则 ${escapeHTML(rule.name)}" ${index === 0 ? "disabled" : ""}>↑</button><button class="btn small" type="button" data-rule-down="${escapeHTML(rule.id)}" aria-label="下移规则 ${escapeHTML(rule.name)}" ${index === config.rules.length - 1 ? "disabled" : ""}>↓</button></div></td>
-        <td class="rule-field"><strong>${escapeHTML(rule.name)}</strong><div class="sub">${ruleActions[rule.action]}${rule.action !== "delete" && !rule.overwrite ? " · 保留已有目标" : ""}</div></td><td class="rule-field">${source}</td><td class="rule-field">${fieldText(rule.target, rule.path)}</td>
-        <td><button class="switch" type="button" role="switch" aria-checked="${rule.enabled}" data-rule-toggle="${escapeHTML(rule.id)}" aria-label="启用规则 ${escapeHTML(rule.name)}"><span class="switch-track"></span><span>${rule.enabled ? "已启用" : "未启用"}</span></button></td>
-        <td><div class="actions"><button class="btn small" type="button" data-rule-edit="${escapeHTML(rule.id)}">编辑</button><button class="btn small btn-danger" type="button" data-rule-delete="${escapeHTML(rule.id)}">删除</button></div></td></tr>`;
-    }).join("") : '<tr><td colspan="6" class="empty"><strong>还没有自定义规则</strong>添加规则，设置、复制、移动或删除请求字段</td></tr>';
+      return `<tr><td><div class="rule-order"><span>${index + 1}</span><button class="btn small" type="button" data-rule-up="${escapeHTML(rule.id)}" aria-label="${escapeHTML(t("上移规则 {0}", rule.name))}" ${index === 0 ? "disabled" : ""}>↑</button><button class="btn small" type="button" data-rule-down="${escapeHTML(rule.id)}" aria-label="${escapeHTML(t("下移规则 {0}", rule.name))}" ${index === config.rules.length - 1 ? "disabled" : ""}>↓</button></div></td>
+        <td class="rule-field"><strong>${escapeHTML(rule.name)}</strong><div class="sub">${t(ruleActions[rule.action])}${rule.action !== "delete" && !rule.overwrite ? t(" · 保留已有目标") : ""}</div></td><td class="rule-field">${source}</td><td class="rule-field">${fieldText(rule.target, rule.path)}</td>
+        <td><button class="switch" type="button" role="switch" aria-checked="${rule.enabled}" data-rule-toggle="${escapeHTML(rule.id)}" aria-label="${escapeHTML(t("启用规则 {0}", rule.name))}"><span class="switch-track"></span><span>${rule.enabled ? t("已启用") : t("未启用")}</span></button></td>
+        <td><div class="actions"><button class="btn small" type="button" data-rule-edit="${escapeHTML(rule.id)}">${t("编辑")}</button><button class="btn small btn-danger" type="button" data-rule-delete="${escapeHTML(rule.id)}">${t("删除")}</button></div></td></tr>`;
+    }).join("") : `<tr><td colspan="6" class="empty"><strong>${t("还没有自定义规则")}</strong>${t("添加规则，设置、复制、移动或删除请求字段")}</td></tr>`;
     if (requestEditBusy) $("page-request-edit").querySelectorAll("button").forEach(button => { button.disabled = true; });
   }
   async function saveRequestEdit(change) {
@@ -245,9 +254,9 @@
     $("requestRuleValueField").classList.toggle("hidden", action !== "set");
     $("requestRuleValue").required = action === "set";
     $("requestRuleOverwriteField").classList.toggle("hidden", action === "delete");
-    $("requestRuleFromHint").textContent = $("requestRuleSource").value === "header" ? "输入标头名称，例如 X-Client-Tag；大小写不敏感。" : "JSON Pointer，例如 /metadata/project；支持 *。";
-    $("requestRulePathHint").textContent = $("requestRuleTarget").value === "header" ? "上游标头名称，例如 X-Request-Tag；大小写不敏感。" : "JSON Pointer，例如 /temperature 或 /messages/*/content；复制或移动时，来源和目标的 * 数量须相同。";
-    $("requestRuleValueHint").textContent = $("requestRuleTarget").value === "header" ? '标头值填写 JSON 字符串或字符串数组，例如 "example" 或 ["a", "b"]。' : '支持任意 JSON 值，例如 0.3、true、"example"、null 或 {"key":"value"}。';
+    $("requestRuleFromHint").textContent = $("requestRuleSource").value === "header" ? t("输入标头名称，例如 X-Client-Tag；大小写不敏感。") : t("JSON Pointer，例如 /metadata/project；支持 *。");
+    $("requestRulePathHint").textContent = $("requestRuleTarget").value === "header" ? t("上游标头名称，例如 X-Request-Tag；大小写不敏感。") : t("JSON Pointer，例如 /temperature 或 /messages/*/content；复制或移动时，来源和目标的 * 数量须相同。");
+    $("requestRuleValueHint").textContent = $("requestRuleTarget").value === "header" ? t("标头值填写 JSON 字符串或字符串数组，例如 \"example\" 或 [\"a\", \"b\"]。") : t("支持任意 JSON 值，例如 0.3、true、\"example\"、null 或 {\"key\":\"value\"}。");
   }
   function openRequestRule(rule = null) {
     $("requestRuleForm").reset();
@@ -261,7 +270,7 @@
     $("requestRuleValue").value = rule?.action === "set" ? rule.value_json : "";
     $("requestRuleOverwrite").checked = rule ? rule.overwrite : true;
     $("requestRuleEnabled").checked = rule ? rule.enabled : true;
-    $("requestRuleDialogTitle").textContent = rule ? "编辑请求规则" : "添加请求规则";
+    setText($("requestRuleDialogTitle"), rule ? "编辑请求规则" : "添加请求规则");
     $("requestRuleError").textContent = "";
     updateRequestRuleFields(); $("requestRuleDialog").showModal();
   }
@@ -288,7 +297,7 @@
     invalidatePreviewResult();
     $("requestPreviewError").textContent = "";
     if ($("previewDebugSource").dataset.recordId) {
-      $("previewDebugSource").textContent = "已修改导入的请求，预览使用当前输入。";
+      setText($("previewDebugSource"), "已修改导入的请求，预览使用当前输入。");
       delete $("previewDebugSource").dataset.recordId;
     }
   }
@@ -324,23 +333,27 @@
     try {
       const data = await api(`/request-edit/debug-records?${query}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
+      lastDebugRecords = data;
       previewDebugPage = data.page; previewDebugPages = data.pages;
-      $("previewDebugCount").textContent = `${number(data.total)} 条调试记录`;
-      $("previewDebugPage").textContent = `第 ${data.page} 页，共 ${data.pages} 页`;
-      $("previewDebugPrev").disabled = data.page <= 1; $("previewDebugNext").disabled = data.page >= data.pages;
-      const kind = $("previewDebugKind").value;
-      $("previewDebugRows").innerHTML = data.records.length ? data.records.map(record => {
-        const available = kind === "original_request" ? record.original_available : kind === "executor_request" ? record.executor_available : true;
-        return `<tr>
-        <td>${escapeHTML(dateText(record.created_at))}<div class="sub mono">${escapeHTML(record.id)}</div></td><td class="rule-field">${escapeHTML(record.model)}<div class="sub mono">${escapeHTML(record.upstream_model || "—")}</div></td>
-        <td>${escapeHTML(record.key_label || "—")}<div class="sub">${record.stream ? "流式" : "普通"}</div></td><td><span class="badge ${record.status === "error" ? "error" : "success"}">${record.status === "error" ? "失败" : "成功"}${record.http_status ? ` · ${Number(record.http_status)}` : ""}</span><div class="sub">${record.original_available ? "已保存原始请求" : "未保存原始请求"}</div></td>
-        <td><button class="btn small" type="button" data-preview-import="${escapeHTML(record.id)}" data-preview-kind="${kind}" aria-label="导入调试请求 ${escapeHTML(record.id)}" ${available ? "" : 'disabled title="此记录未保存所选来源，请切换导入内容"'}>${available ? "导入" : "来源不可用"}</button></td></tr>`;
-      }).join("") : '<tr><td colspan="5" class="empty"><strong>没有可导入的调试记录</strong>调整搜索条件，或开启调试模式后发送请求，再刷新记录。</td></tr>';
+      renderDebugRecords(data);
     } catch (error) {
-      if (error.name !== "AbortError") $("previewDebugError").textContent = error.message;
+      if (error.name !== "AbortError") setError($("previewDebugError"), error.message);
     } finally {
       if (previewDebugController === controller) $("previewDebugRows").removeAttribute("aria-busy");
     }
+  }
+  function renderDebugRecords(data) {
+    $("previewDebugCount").textContent = t("{0} 条调试记录", number(data.total));
+    $("previewDebugPage").textContent = t("第 {0} 页，共 {1} 页", data.page, data.pages);
+    $("previewDebugPrev").disabled = data.page <= 1; $("previewDebugNext").disabled = data.page >= data.pages;
+    const kind = $("previewDebugKind").value;
+    $("previewDebugRows").innerHTML = data.records.length ? data.records.map(record => {
+      const available = kind === "original_request" ? record.original_available : kind === "executor_request" ? record.executor_available : true;
+      return `<tr>
+      <td>${escapeHTML(dateText(record.created_at))}<div class="sub mono">${escapeHTML(record.id)}</div></td><td class="rule-field">${escapeHTML(record.model)}<div class="sub mono">${escapeHTML(record.upstream_model || "—")}</div></td>
+      <td>${escapeHTML(record.key_label || "—")}<div class="sub">${record.stream ? t("流式") : t("普通")}</div></td><td><span class="badge ${record.status === "error" ? "error" : "success"}">${record.status === "error" ? t("失败") : t("成功")}${record.http_status ? ` · ${Number(record.http_status)}` : ""}</span><div class="sub">${record.original_available ? t("已保存原始请求") : t("未保存原始请求")}</div></td>
+      <td><button class="btn small" type="button" data-preview-import="${escapeHTML(record.id)}" data-preview-kind="${kind}" aria-label="${escapeHTML(t("导入调试请求 {0}", record.id))}" ${available ? "" : `disabled title="${t("此记录未保存所选来源，请切换导入内容")}"`}>${available ? t("导入") : t("来源不可用")}</button></td></tr>`;
+    }).join("") : `<tr><td colspan="5" class="empty"><strong>${t("没有可导入的调试记录")}</strong>${t("调整搜索条件，或开启调试模式后发送请求，再刷新记录。")}</td></tr>`;
   }
   async function importPreviewDebugRecord(id, kind = "original_request") {
     const run = ++previewImportRun;
@@ -357,7 +370,7 @@
     previewInputChanged();
     previewSourceFormat = data.format || "";
     for (const name of Object.keys(previewInputs)) setPreviewInputMode(name, "edit");
-    $("previewDebugSource").textContent = `已导入 ${dateText(source.created_at)} · ${source.model || "调试请求"} · ${source.id}（脱敏${debugRequestNames[data.kind]}${data.format ? ` · ${data.format}` : ""}）`;
+    setText($("previewDebugSource"), () => t("已导入 {0} · {1} · {2}（脱敏{3}{4}）", dateText(source.created_at), source.model || t("调试请求"), source.id, t(debugRequestNames[data.kind]), data.format ? ` · ${data.format}` : ""));
     $("previewDebugSource").dataset.recordId = source.id;
     $("importExecutorForPreview").dataset.recordId = source.id;
     $("importExecutorForPreview").classList.toggle("hidden", data.kind !== "original_request" || !data.format || data.format === "openai" || !source.executor_available);
@@ -365,7 +378,7 @@
     $("debugDialog").close();
     $("requestPreviewPanel").open = true;
     showView("request-edit");
-    notify(`${debugRequestNames[data.kind]}已导入预览，可继续查看或编辑`);
+    notify(() => t("{0}已导入预览，可继续查看或编辑", t(debugRequestNames[data.kind])));
   }
   function logQuery() {
     const query = new URLSearchParams({ page: String(page), page_size: $("pageSize").value });
@@ -394,15 +407,15 @@
   function droppedFieldsHTML(log) {
     if (!log.dropped_count) return "";
     const fields = Array.isArray(log.dropped_fields) ? log.dropped_fields : [];
-    const items = fields.map(field => `<div class="dropped-field"><code>${escapeHTML(field.path)}</code><div class="sub">${escapeHTML(field.reason || "Mistral schema 不支持此字段")}${field.truncated ? " · 内容已截断" : ""}</div><pre>${escapeHTML(field.value)}</pre></div>`).join("");
-    const remaining = log.dropped_count > fields.length ? `<div class="sub">另有 ${number(log.dropped_count - fields.length)} 项未展示，明细已达到保留上限。</div>` : "";
-    return `<details class="log-dropped"><summary>自动丢弃 ${number(log.dropped_count)} 项</summary>${items}${remaining}</details>`;
+    const items = fields.map(field => `<div class="dropped-field"><code>${escapeHTML(field.path)}</code><div class="sub">${escapeHTML(systemMessage(field.reason || "Mistral schema 不支持此字段"))}${field.truncated ? t(" · 内容已截断") : ""}</div><pre>${escapeHTML(field.value)}</pre></div>`).join("");
+    const remaining = log.dropped_count > fields.length ? `<div class="sub">${t("另有 {0} 项未展示，明细已达到保留上限。", number(log.dropped_count - fields.length))}</div>` : "";
+    return `<details class="log-dropped"><summary>${t("自动丢弃 {0} 项", number(log.dropped_count))}</summary>${items}${remaining}</details>`;
   }
   function imagePruningLogHTML(report) {
     if (!report) return "";
     const paths = report.paths.map(path => `<div><code>${escapeHTML(path)}</code></div>`).join("");
     const remaining = report.dropped - report.paths.length;
-    return `<details class="log-dropped"><summary>图片 ${number(report.total)} 张，保留 ${number(report.kept)} 张</summary><div class="sub">已省略最早的 ${number(report.dropped)} 张</div>${paths}${remaining > 0 ? `<div class="sub">另有 ${number(remaining)} 个位置未展示</div>` : ""}</details>`;
+    return `<details class="log-dropped"><summary>${t("图片 {0} 张，保留 {1} 张", number(report.total), number(report.kept))}</summary><div class="sub">${t("已省略最早的 {0} 张", number(report.dropped))}</div>${paths}${remaining > 0 ? `<div class="sub">${t("另有 {0} 个位置未展示", number(remaining))}</div>` : ""}</details>`;
   }
   async function loadLogs() {
     const query = logQuery();
@@ -410,27 +423,31 @@
     const controller = new AbortController(); logsController = controller;
     const data = await api(`/logs?${query}`, { signal: controller.signal });
     if (controller.signal.aborted) return;
-    $("pageError").classList.add("hidden");
-    $("logCount").textContent = `${number(data.total)} 条`;
-    $("logRetention").textContent = `已保留 ${number(data.retained)} 条 · 最多 ${number(data.retention_limit)} 条${data.retained_from ? ` · ${dateText(data.retained_from)} 至 ${dateText(data.retained_to)}` : ""}`;
-    if (data.storage_error) { $("pageError").textContent = data.storage_error; $("pageError").classList.remove("hidden"); }
+    lastLogs = data;
+    $("pageError").classList.toggle("hidden", !data.storage_error);
+    if (data.storage_error) setError($("pageError"), data.storage_error);
     page = data.page; totalPages = data.pages;
-    $("pageInfo").textContent = `第 ${page} 页，共 ${totalPages} 页`;
-    $("prevPage").disabled = page <= 1; $("nextPage").disabled = page >= totalPages;
+    renderLogs(data);
+  }
+  function renderLogs(data) {
+    $("logCount").textContent = t("{0} 条", number(data.total));
+    $("logRetention").textContent = t("已保留 {0} 条 · 最多 {1} 条{2}", number(data.retained), number(data.retention_limit), data.retained_from ? t(" · {0} 至 {1}", dateText(data.retained_from), dateText(data.retained_to)) : "");
+    $("pageInfo").textContent = t("第 {0} 页，共 {1} 页", data.page, data.pages);
+    $("prevPage").disabled = data.page <= 1; $("nextPage").disabled = data.page >= data.pages;
     const keys = new Map(Object.entries(data.keys || {}));
     snapshot.keys.forEach(key => keys.set(key.id, key.label));
-    setOptions("logKey", [...keys], "全部凭证");
-    setOptions("logModel", Object.keys(data.models || {}).sort().map(model => [model, model]), "全部模型");
+    setOptions("logKey", [...keys], t("全部凭证"));
+    setOptions("logModel", Object.keys(data.models || {}).sort().map(model => [model, model]), t("全部模型"));
     $("logRows").innerHTML = data.logs.length ? data.logs.map(log => `<tr>
-      <td class="nowrap">${escapeHTML(new Date(log.created_at).toLocaleDateString("zh-CN"))}<div class="sub">${escapeHTML(new Date(log.created_at).toLocaleTimeString("zh-CN", {hour12:false}))}${log.stream ? " · 流式" : ""}</div></td>
+      <td class="nowrap">${escapeHTML(new Date(log.created_at).toLocaleDateString(BridgeI18n.locale))}<div class="sub">${escapeHTML(new Date(log.created_at).toLocaleTimeString(BridgeI18n.locale, { hourCycle: "h23" }))}${log.stream ? t(" · 流式") : ""}</div></td>
       <td class="mono model-cell">${escapeHTML(log.model)}</td><td class="mono model-cell">${escapeHTML(log.upstream_model || "—")}</td>
-      <td><span class="badge">${escapeHTML(log.thinking || "默认")}</span></td>
-      <td><span class="badge ${log.status === "error" ? "error" : "success"}">${log.status === "error" ? "失败" : "成功"}${log.http_status ? ` · ${Number(log.http_status)}` : ""}</span>${log.error ? `<details class="log-error"><summary>错误详情</summary>${escapeHTML(log.error)}</details>` : ""}${droppedFieldsHTML(log)}${imagePruningLogHTML(log.image_pruning)}</td>
+      <td><span class="badge">${escapeHTML(log.thinking || t("默认"))}</span></td>
+      <td><span class="badge ${log.status === "error" ? "error" : "success"}">${log.status === "error" ? t("失败") : t("成功")}${log.http_status ? ` · ${Number(log.http_status)}` : ""}</span>${log.error ? `<details class="log-error"><summary>${t("错误详情")}</summary>${escapeHTML(systemMessage(log.error))}</details>` : ""}${droppedFieldsHTML(log)}${imagePruningLogHTML(log.image_pruning)}</td>
       <td>${escapeHTML(log.key_label || "—")}<div class="sub mono">${escapeHTML(log.key_masked || "")}</div></td>
       <td class="nowrap">${duration(log.first_token_ms)}</td><td class="nowrap">${duration(log.duration_ms)}</td>
-      <td class="nowrap">${log.usage_known || log.input_tokens || log.output_tokens ? `${number(log.total_tokens || (log.input_tokens || 0) + (log.output_tokens || 0))}<div class="sub">输入 ${number(log.input_tokens)} · 输出 ${number(log.output_tokens)}</div><div class="sub">缓存 ${log.cached_tokens == null ? "—" : number(log.cached_tokens)}</div>` : "—"}</td>
-      <td>${log.debug_available ? `<button class="btn small" type="button" data-debug-log="${escapeHTML(log.id)}">查看</button>` : "—"}</td>
-    </tr>`).join("") : '<tr><td colspan="10" class="empty"><strong>没有匹配的请求</strong>调整筛选条件或稍后刷新</td></tr>';
+      <td class="nowrap">${log.usage_known || log.input_tokens || log.output_tokens ? `${number(log.total_tokens || (log.input_tokens || 0) + (log.output_tokens || 0))}<div class="sub">${t("输入 {0} · 输出 {1}", number(log.input_tokens), number(log.output_tokens))}</div><div class="sub">${t("缓存 {0}", log.cached_tokens == null ? "—" : number(log.cached_tokens))}</div>` : "—"}</td>
+      <td>${log.debug_available ? `<button class="btn small" type="button" data-debug-log="${escapeHTML(log.id)}">${t("查看")}</button>` : "—"}</td>
+    </tr>`).join("") : `<tr><td colspan="10" class="empty"><strong>${t("没有匹配的请求")}</strong>${t("调整筛选条件或稍后刷新")}</td></tr>`;
   }
   function usageQuery() {
     const query = BridgeCharts.range($("usageRange").value, new Date(), $("usageFrom").value, $("usageTo").value);
@@ -439,31 +456,31 @@
     }
     return query;
   }
-  function renderUsage(data, query) {
+  function renderUsage(data) {
     const stats = data.stats;
     $("usageRequests").textContent = number(stats.requests);
     $("usageTokens").textContent = number(stats.total_tokens);
     $("usageCache").textContent = stats.cache_rate == null ? "—" : `${stats.cache_rate.toFixed(1)}%`;
-    $("usageCacheSamples").textContent = `${number(stats.cache_samples)} 条返回缓存用量`;
+    $("usageCacheSamples").textContent = t("{0} 条返回缓存用量", number(stats.cache_samples));
     $("usageSpeed").textContent = stats.token_rate == null ? "—" : `${stats.token_rate.toFixed(1)} t/s`;
-    $("usageSpeedSamples").textContent = `${number(stats.speed_samples)} 条有效流式样本`;
-    $("usageTokens").title = `${number(stats.unknown_usage)} 条请求缺少用量 · 平均耗时 ${duration(stats.average_duration_ms)}`;
-    const reasons = { history_before_upgrade_unknown: "升级前仅导入仍存在的日志", legacy_history_may_be_missing: "旧版运行或外部日志变更期间可能存在缺口", invalid_legacy_records: "部分旧日志损坏", missing_request_time: "部分请求缺少时间", interrupted_journal_write: "检测到中断写入", storage_write_failed: "曾发生存储写入失败", unverified_legacy_records: "部分旧日志无法确认是否已累计，未自动补计" };
-    $("usageRequests").title = `统计周期始于 ${dateText(data.started_at)}；包含可恢复的旧日志。${data.incomplete ? "历史可能不完整：" + (data.incomplete_reasons || []).map(reason => reasons[reason] || reason).join("；") : "本统计周期未检测到历史缺口。"}`;
-    setOptions("usageModel", Object.keys(data.models || {}).sort().map(model => [model, model]), "全部请求模型");
-    setOptions("usageUpstream", Object.keys(data.upstream_models || {}).sort().map(model => [model, model]), "全部上游模型");
-    setOptions("usageKey", Object.entries(data.keys || {}).map(([id, label]) => [id, label || id]), "全部凭证（含历史）");
+    $("usageSpeedSamples").textContent = t("{0} 条有效流式样本", number(stats.speed_samples));
+    $("usageTokens").title = t("{0} 条请求缺少用量 · 平均耗时 {1}", number(stats.unknown_usage), duration(stats.average_duration_ms));
+    const reasons = { history_before_upgrade_unknown: t("升级前仅导入仍存在的日志"), legacy_history_may_be_missing: t("旧版运行或外部日志变更期间可能存在缺口"), invalid_legacy_records: t("部分旧日志损坏"), missing_request_time: t("部分请求缺少时间"), interrupted_journal_write: t("检测到中断写入"), storage_write_failed: t("曾发生存储写入失败"), unverified_legacy_records: t("部分旧日志无法确认是否已累计，未自动补计") };
+    $("usageRequests").title = t("统计周期始于 {0}；包含可恢复的旧日志。{1}", dateText(data.started_at), data.incomplete ? t("历史可能不完整：") + (data.incomplete_reasons || []).map(reason => reasons[reason] || reason).join(BridgeI18n.locale === "en" ? " " : "；") : t("本统计周期未检测到历史缺口。"));
+    setOptions("usageModel", Object.keys(data.models || {}).sort().map(model => [model, model]), t("全部请求模型"));
+    setOptions("usageUpstream", Object.keys(data.upstream_models || {}).sort().map(model => [model, model]), t("全部上游模型"));
+    setOptions("usageKey", Object.entries(data.keys || {}).map(([id, label]) => [id, label || id]), t("全部凭证（含历史）"));
     const series = data.series || [];
-    $("tokenChartHeading").textContent = data.granularity === "hour" ? "分时 Token" : "Token 用量";
-    $("usageTimeHeading").textContent = data.granularity === "hour" ? "时间" : "日期";
+    $("tokenChartHeading").textContent = data.granularity === "hour" ? t("分时 Token") : t("Token 用量");
+    $("usageTimeHeading").textContent = data.granularity === "hour" ? t("时间") : t("日期");
     $("usageTimeHeading").title = data.timezone;
     const ratio = value => value == null ? "—" : `${value.toFixed(1)}%`;
     const speed = value => value == null ? "—" : `${value.toFixed(1)} t/s`;
     const metrics = row => `<td>${number(row.requests)}</td><td>${number(row.total_tokens)}</td><td>${ratio(row.cache_rate)}</td><td>${speed(row.token_rate)}</td><td>${duration(row.average_first_token_ms)}</td><td>${duration(row.average_duration_ms)}</td>`;
     const detailRows = BridgeCharts.detailRows(series, data.server_time);
-    $("usageDays").innerHTML = detailRows.map(row => `<tr><td>${escapeHTML(row.label)}</td>${metrics(row)}</tr>`).join("") || '<tr><td colspan="7" class="empty">没有匹配的历史统计</td></tr>';
-    if (data.undistributed?.requests) $("usageDays").insertAdjacentHTML("beforeend", `<tr><td>未分时历史</td>${metrics(data.undistributed)}</tr>`);
-    $("usageRequests").title += ` 时区：${data.timezone}。${data.timeline_partial ? "部分历史缺少分时数据，图表仅显示可恢复部分。" : ""}`;
+    $("usageDays").innerHTML = detailRows.map(row => `<tr><td>${escapeHTML(row.label)}</td>${metrics(row)}</tr>`).join("") || `<tr><td colspan="7" class="empty">${t("没有匹配的历史统计")}</td></tr>`;
+    if (data.undistributed?.requests) $("usageDays").insertAdjacentHTML("beforeend", `<tr><td>${t("未分时历史")}</td>${metrics(data.undistributed)}</tr>`);
+    $("usageRequests").title += t(" 时区：{0}。{1}", data.timezone, data.timeline_partial ? t("部分历史缺少分时数据，图表仅显示可恢复部分。") : "");
     const options = { series: true, granularity: data.granularity, timezone: data.timezone };
     BridgeCharts.render($("requestChart"), series, { ...options, metric: "requests" });
     BridgeCharts.render($("tokenChart"), series, { ...options, metric: "tokens" });
@@ -475,7 +492,7 @@
     $("editRetention").setAttribute("aria-expanded", String(retentionEditing));
     $("retentionEditor").hidden = !retentionEditing;
     if (retentionSettings) {
-      $("retentionSummary").textContent = `${number(retentionSettings.max_entries)} 条 · ${number(retentionSettings.max_days)} 天 · ${number(retentionSettings.max_bytes / 1048576)} MiB`;
+      $("retentionSummary").textContent = [t("{0} 条", number(retentionSettings.max_entries)), t("{0} 天", number(retentionSettings.max_days)), `${number(retentionSettings.max_bytes / 1048576)} MiB`].join(" · ");
     }
     if (!retentionEditing && retentionSettings) {
       $("retentionEntries").value = retentionSettings.max_entries;
@@ -495,7 +512,7 @@
       renderRetention();
     } catch (error) {
       if (revision !== retentionLoadRevision) return;
-      if (!retentionSettings) $("retentionSummary").textContent = "读取失败";
+      if (!retentionSettings) setText($("retentionSummary"), "读取失败");
       throw error;
     }
   }
@@ -509,10 +526,12 @@
       const query = usageQuery();
       const data = await api(`/stats?${query}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      renderUsage(data, query);
+      lastUsage = data;
+      renderUsage(data);
       $("pageError").classList.add("hidden");
     } catch (error) {
       if (error.name === "AbortError") return;
+      lastUsage = null;
       for (const id of ["usageRequests", "usageTokens", "usageCache", "usageSpeed"]) $(id).textContent = "—";
       for (const id of ["usageCacheSamples", "usageSpeedSamples", "usageDays", "requestChart", "tokenChart"]) $(id).textContent = "";
       $("usageRequests").removeAttribute("title");
@@ -522,7 +541,7 @@
     }
   }
   function formatDebugBody(body) {
-    if (!body) return "（空响应体）";
+    if (!body) return t("（空响应体）");
     try { return BridgeJSON.format(body); }
     catch { return body; }
   }
@@ -530,16 +549,16 @@
     if (!debugExchange) return "";
     if (debugPane !== "response") {
       const request = debugExchange[debugPane];
-      if (!request) return "此记录未保存此请求来源。旧版记录不能恢复原始请求；开启调试模式后发送新请求即可记录。";
+      if (!request) return t("此记录未保存此请求来源。旧版记录不能恢复原始请求；开启调试模式后发送新请求即可记录。");
       const headers = Object.entries(request.headers || {}).map(([name, values]) => `${name}: ${values.join(", ")}`).join("\n");
-      const label = debugPane === "request" ? "实际上游请求" : debugPane === "original_request" ? "原始请求（CPA 协议转换与插件编辑前）" : "执行器输入（CPA 转换后，插件编辑前）";
+      const label = debugPane === "request" ? t("实际上游请求") : debugPane === "original_request" ? t("原始请求（CPA 协议转换与插件编辑前）") : t("执行器输入（CPA 转换后，插件编辑前）");
       return [label + (request.format ? ` · ${request.format}` : ""), `${request.method || ""} ${request.url || ""}`.trim(), headers, formatDebugBody(request.body)].filter(Boolean).join("\n\n");
     }
     const response = debugExchange.response || {};
     const headers = Object.entries(response.headers || {}).map(([name, values]) => `${name}: ${values.join(", ")}`).join("\n");
-    const state = response.complete ? "响应完整" : "响应不完整";
+    const state = response.complete ? t("响应完整") : t("响应不完整");
     const lines = [`HTTP ${response.status_code || "—"} · ${state}`, headers, formatDebugBody(response.body)];
-    if (response.error) lines.splice(2, 0, `读取错误：${response.error}`);
+    if (response.error) lines.splice(2, 0, t("读取错误：{0}", systemMessage(response.error)));
     return lines.filter(Boolean).join("\n\n");
   }
   function renderDebugPane() {
@@ -547,12 +566,12 @@
     $("debugOutput").textContent = debugText();
     const field = debugPane === "response" ? "original_request" : debugPane;
     $("importOpenDebug").disabled = !debugExchange?.[field]?.body;
-    $("importOpenDebug").textContent = field === "original_request" ? "导入原始请求预览" : field === "executor_request" ? "导入执行器输入预览" : "导入上游请求预览";
+    $("importOpenDebug").textContent = field === "original_request" ? t("导入原始请求预览") : field === "executor_request" ? t("导入执行器输入预览") : t("导入上游请求预览");
   }
   async function openDebugLog(id) {
     debugExchange = await api(`/logs/debug?id=${encodeURIComponent(id)}`);
     debugPane = debugExchange.original_request ? "original_request" : "request";
-    $("debugSummary").textContent = `${dateText(debugExchange.created_at)} · ${duration(debugExchange.duration_ms)} · ${debugExchange.id}`;
+    setText($("debugSummary"), () => `${dateText(debugExchange.created_at)} · ${duration(debugExchange.duration_ms)} · ${debugExchange.id}`);
     renderDebugPane();
     $("debugDialog").showModal();
   }
@@ -568,11 +587,28 @@
   }
   function renderKeyQuota(key, channel) {
     const kind = channel === "vibe" ? "chat" : "api";
+    const channelName = channel === "vibe" ? "Vibe" : "Studio / API";
     const quota = key.quotas?.[channel] || (key.quota?.kind === kind ? key.quota : null);
     const available = quota?.available;
     const active = activeKeyChannel(key) === channel;
-    const remaining = available ? `${quota.remaining.toFixed(2)} ${escapeHTML(quota.currency || "")}` : "—";
-    return `<div class="quota-pool ${active ? "active" : ""}" role="button" tabindex="0" aria-label="${escapeHTML(key.label)}：切换至 ${channel === "vibe" ? "Vibe" : "Studio / API"} 渠道" aria-pressed="${active}" aria-disabled="${switchingKeys.has(key.id)}" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" title="点击切换至 ${channel === "vibe" ? "Vibe" : "Studio / API"} 渠道"><div class="quota-title"><span>${channel === "vibe" ? "Vibe" : "Studio / API"} 月度额度</span>${active ? '<span class="badge success">当前渠道</span>' : '<span class="muted">剩余</span>'}</div><div class="quota-value">${remaining}</div><div class="quota-track"><div class="quota-fill ${quota?.used_percent >= 90 ? "low" : ""}" style="width:${available ? Math.max(0, Math.min(100, 100 - quota.used_percent)) : 0}%"></div></div><div class="sub">${available ? `已用 ${quota.used.toFixed(2)} / ${quota.limit.toFixed(2)} ${escapeHTML(quota.currency || "")} · ${quota.used_percent.toFixed(1)}%` : escapeHTML(quota?.error || "尚未获取额度")}</div>${available && quota.error ? `<div class="sub error-text">${escapeHTML(quota.error)}，显示上次结果</div>` : ""}<div class="sub">${escapeHTML(quota?.plan || "套餐待查询")} · 重置 ${escapeHTML(dateText(quota?.reset_at))}</div>${available ? `<div class="sub">${quota.pay_as_you_go ? "已开启超额按量付费" : "按套餐额度使用"}</div>` : ""}<div class="sub">${quota?.updated_at ? `更新于 ${escapeHTML(dateText(quota.updated_at))}` : "额度来自 Mistral"}</div></div>`;
+    const currency = quota?.currency || "";
+    const remaining = available ? `${quota.remaining.toFixed(2)} ${currency}` : "—";
+    const percent = available ? Math.max(0, Math.min(100, 100 - quota.used_percent)) : 0;
+    const error = systemMessage(quota?.error);
+    const usage = available
+      ? t("已用 {0} / {1} {2} · {3}%", quota.used.toFixed(2), quota.limit.toFixed(2), currency, quota.used_percent.toFixed(1))
+      : error || t("尚未获取额度");
+    return `<div class="quota-pool ${active ? "active" : ""}" role="button" tabindex="0"
+        aria-label="${escapeHTML(t("{0}：切换至 {1} 渠道", key.label, channelName))}" aria-pressed="${active}" aria-disabled="${switchingKeys.has(key.id)}"
+        data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" title="${escapeHTML(t("点击切换至 {0} 渠道", channelName))}">
+      <div class="quota-title"><span>${t("{0} 月度额度", channelName)}</span><span class="${active ? "badge success" : "muted"}">${t(active ? "当前渠道" : "剩余")}</span></div>
+      <div class="quota-value">${escapeHTML(remaining)}</div>
+      <div class="quota-track"><div class="quota-fill ${quota?.used_percent >= 90 ? "low" : ""}" style="width:${percent}%"></div></div>
+      <div class="sub">${escapeHTML(usage)}</div>
+      ${available && error ? `<div class="sub error-text">${escapeHTML(t("{0}，显示上次结果", error))}</div>` : ""}
+      <div class="sub">${escapeHTML(t("{0} · 重置 {1}", quota?.plan || t("套餐待查询"), dateText(quota?.reset_at)))}</div>
+      ${available ? `<div class="sub">${t(quota.pay_as_you_go ? "已开启超额按量付费" : "按套餐额度使用")}</div>` : ""}
+      <div class="sub">${quota?.updated_at ? escapeHTML(t("更新于 {0}", dateText(quota.updated_at))) : t("额度来自 Mistral")}</div></div>`;
   }
   async function switchKeyChannel(id, channel) {
     if (switchingKeys.has(id) || snapshot.keys.find(key => key.id === id)?.channel === channel) return;
@@ -583,27 +619,32 @@
       const updated = await api("/keys/channel", jsonOptions("PATCH", { id, channel }));
       const index = snapshot.keys.findIndex(key => key.id === id);
       if (index >= 0) snapshot.keys[index] = updated;
-      notify(channel === "auto" ? "已恢复按 Key 来源选择渠道，新请求生效" : `已切换至 ${channel === "vibe" ? "Vibe" : "Studio / API"} 请求渠道，新请求生效`);
+      notify(() => channel === "auto" ? t("已恢复按 Key 来源选择渠道，新请求生效") : t("已切换至 {0} 请求渠道，新请求生效", channel === "vibe" ? "Vibe" : "Studio / API"));
     } catch (error) { notify(error.message, true); }
     finally {
       switchingKeys.delete(id); renderKeys();
       if (restoreFocus) [...$("keyList").querySelectorAll(".quota-pool")].find(card => card.dataset.channelKey === id && card.dataset.channel === channel)?.focus();
     }
   }
+  function proxyLabel(key) {
+    const label = key.proxy_label || "CPA 全局配置";
+    const prefix = "代理池 · ";
+    return label.startsWith(prefix) ? t("代理池 · {0}", label.slice(prefix.length)) : t(label);
+  }
   function renderKeys() {
     const query = $("keySearch").value.trim().toLowerCase();
     const keys = [...snapshot.keys].sort((a, b) => (b.priority || 0) - (a.priority || 0)).filter(key => `${key.label} ${key.masked} ${key.base_url}`.toLowerCase().includes(query));
-    $("keyCount").textContent = `${keys.length} 个凭证`;
+    $("keyCount").textContent = t("{0} 个凭证", keys.length);
     $("keyList").innerHTML = keys.length ? keys.map(key => {
       const source = key.source || key.quota?.kind;
-      const sourceName = source === "chat" ? "Vibe Key" : source === "api" ? "Studio Key" : source ? `其他来源（${source}）` : "待查询";
+      const sourceName = source === "chat" ? "Vibe Key" : source === "api" ? "Studio Key" : source ? t("其他来源（{0}）", source) : t("待查询");
       const active = activeKeyChannel(key);
-      const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : "待识别，可手动选择";
-      return `<article class="key-card"><div class="key-main"><div><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${key.enabled ? "已启用" : "已停用"}</span></div><div class="sub mono">${escapeHTML(key.masked)}</div><div class="sub mono">${escapeHTML(key.base_url || "https://api.mistral.ai/v1")}</div><div class="key-meta"><span class="badge">优先级 ${Number(key.priority || 0)}</span><span class="badge" title="${escapeHTML(key.proxy_address || "")}">${escapeHTML(key.proxy_label || "CPA 全局配置")}</span></div></div>
+      const channelName = active === "vibe" ? "Vibe" : active === "studio" ? "Studio / API" : t("待识别，可手动选择");
+      return `<article class="key-card"><div class="key-main"><div><div class="key-name">${escapeHTML(key.label)}<span class="badge ${key.enabled ? "success" : ""}">${key.enabled ? t("已启用") : t("已停用")}</span></div><div class="sub mono">${escapeHTML(key.masked)}</div><div class="sub mono">${escapeHTML(key.base_url || "https://api.mistral.ai/v1")}</div><div class="key-meta"><span class="badge">${t("优先级 {0}", Number(key.priority || 0))}</span><span class="badge" title="${escapeHTML(t(key.proxy_address || ""))}">${escapeHTML(proxyLabel(key))}</span></div></div>
       ${renderKeyQuota(key, "vibe")}${renderKeyQuota(key, "studio")}</div>
-      <div class="key-channel"><div><div class="sub">创建来源：${escapeHTML(sourceName)}</div><div>当前请求渠道：<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : "（凭证已停用）"}</div>${active === "studio" && source === "chat" ? '<div class="sub channel-note">Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。</div>' : ""}</div><div class="segments" role="group" aria-label="${escapeHTML(key.label)} 的使用渠道">${[["auto", "按来源"], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
-      <div class="key-bottom"><span class="sub">切换渠道后，新请求按所选渠道发送。</span><div class="actions"><button class="switch" role="switch" aria-checked="${key.enabled}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span>${key.enabled ? "已启用" : "已停用"}</button><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshingKeys.has(key.id) ? "disabled" : ""}>${refreshingKeys.has(key.id) ? "刷新中…" : "↻ 额度"}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">测试</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">编辑</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">删除</button></div></div></article>`;
-    }).join("") : '<div class="panel empty"><strong>暂无匹配凭证</strong>添加 Mistral API Key 后即可配置模型。</div>';
+      <div class="key-channel"><div><div class="sub">${t("创建来源：{0}", escapeHTML(sourceName))}</div><div>${t("当前请求渠道：")}<strong>${escapeHTML(channelName)}</strong>${key.enabled ? "" : t("（凭证已停用）")}</div>${active === "studio" && source === "chat" ? `<div class="sub channel-note">${t("Studio 渠道使用上游默认计费；Vibe 来源 Key 仍可能扣 Vibe 池。")}</div>` : ""}</div><div class="segments" role="group" aria-label="${escapeHTML(t("{0} 的使用渠道", key.label))}">${[["auto", t("按来源")], ["vibe", "Vibe"], ["studio", "Studio / API"]].map(([channel, label]) => `<button type="button" data-channel-key="${escapeHTML(key.id)}" data-channel="${channel}" aria-pressed="${(key.channel || "auto") === channel}" ${switchingKeys.has(key.id) ? "disabled" : ""}>${label}</button>`).join("")}</div></div>
+      <div class="key-bottom"><span class="sub">${t("切换渠道后，新请求按所选渠道发送。")}</span><div class="actions"><button class="switch" role="switch" aria-checked="${key.enabled}" data-toggle-key="${escapeHTML(key.id)}" type="button"><span class="switch-track"></span>${key.enabled ? t("已启用") : t("已停用")}</button><button class="btn small" data-quota-key="${escapeHTML(key.id)}" type="button" ${refreshingKeys.has(key.id) ? "disabled" : ""}>${refreshingKeys.has(key.id) ? t("刷新中…") : t("↻ 额度")}</button><button class="btn small" data-test-key="${escapeHTML(key.id)}" type="button">${t("测试")}</button><button class="btn small" data-edit-key="${escapeHTML(key.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-key="${escapeHTML(key.id)}" type="button">${t("删除")}</button></div></div></article>`;
+    }).join("") : `<div class="panel empty"><strong>${t("暂无匹配凭证")}</strong>${t("添加 Mistral API Key 后即可配置模型。")}</div>`;
   }
   async function refreshKeyQuota(id, force) {
     if (!id || refreshingKeys.has(id)) return;
@@ -625,25 +666,28 @@
     await Promise.all([worker(), worker()]);
   }
   function openPoolProxy(proxy = null) {
- $("poolProxyForm").reset(); $("poolProxyId").value=proxy?.id || "";
- $("poolProxyName").value=proxy?.name || ""; $("poolProxyUrl").value=proxy?.url || "";
- $("poolProxyTitle").textContent=proxy ? "编辑代理" : "添加代理";
- $("poolProxyError").textContent=""; $("poolProxyDialog").showModal();
- }
- function openKey(key = null) {
+    $("poolProxyForm").reset(); $("poolProxyId").value = proxy?.id || "";
+    $("poolProxyName").value = proxy?.name || ""; $("poolProxyUrl").value = proxy?.url || "";
+    setText($("poolProxyTitle"), proxy ? "编辑代理" : "添加代理");
+    $("poolProxyError").textContent = ""; $("poolProxyDialog").showModal();
+  }
+  function renderKeyProxyOptions(nativeProxy, value) {
+    $("keyProxy").innerHTML = `<option value="inherit">${t("默认代理 / CPA 全局配置")}</option><option value="direct">${t("独立直连")}</option>` + (nativeProxy ? `<option value="native">${t("保留 CPA 独立代理")}</option>` : "") + snapshot.proxies.map(proxy => `<option value="pool:${escapeHTML(proxy.id)}">${t("代理池 · {0}", escapeHTML(proxy.name))}</option>`).join("");
+    $("keyProxy").value = value;
+  }
+  function openKey(key = null) {
     $("keyForm").reset(); $("keyId").value = key?.id || "";
     $("keyLabel").value = key?.label || "";
     $("baseUrl").value = key?.base_url || "https://api.mistral.ai/v1";
     $("keyPriority").value = key?.priority || 0;
     $("keyChannel").value = key?.channel || "auto";
- $("keyProxy").innerHTML = '<option value="inherit">默认代理 / CPA 全局配置</option><option value="direct">独立直连</option>' + (key?.proxy_mode === "native" ? '<option value="native">保留 CPA 独立代理</option>' : "") + snapshot.proxies.map(proxy => `<option value="pool:${escapeHTML(proxy.id)}">代理池 · ${escapeHTML(proxy.name)}</option>`).join("");
- $("keyProxy").value = key?.proxy_mode === "pool" ? `pool:${key.proxy_id}` : (key?.proxy_mode || "inherit");
- $("keyProxy").dataset.initial = $("keyProxy").value;
- $("keyProxyHint").textContent = key ? `当前：${key.proxy_label || "CPA 全局配置"}${key.proxy_address ? " · " + key.proxy_address : ""}。修改选择会同步至 CPA。` : "选择代理池后同步至 CPA 原生凭证。";
+    renderKeyProxyOptions(key?.proxy_mode === "native", key?.proxy_mode === "pool" ? `pool:${key.proxy_id}` : key?.proxy_mode || "inherit");
+    $("keyProxy").dataset.initial = $("keyProxy").value;
+    setText($("keyProxyHint"), () => key ? t("当前：{0}{1}。修改选择会同步至 CPA。", proxyLabel(key), key.proxy_address ? " · " + t(key.proxy_address) : "") : t("选择代理池后同步至 CPA 原生凭证。"));
     $("apiSecret").required = !key;
-    $("apiSecret").placeholder = key ? "留空保留当前密钥" : "粘贴 API Key";
-    $("keyDialogTitle").textContent = key ? "编辑凭证" : "添加凭证";
-    $("secretHint").textContent = key ? "更换密钥后会重新获取额度。" : "保存后仅显示密钥尾号。";
+    BridgeI18n.setAttribute($("apiSecret"), "placeholder", key ? "留空保留当前密钥" : "粘贴 API Key");
+    setText($("keyDialogTitle"), key ? "编辑凭证" : "添加凭证");
+    setText($("secretHint"), key ? "更换密钥后会重新获取额度。" : "保存后仅显示密钥尾号。");
     $("keyError").textContent = ""; $("keyDialog").showModal();
   }
   function visibleModels() {
@@ -653,32 +697,32 @@
   function imagePruningCell(saved) {
     const config = saved || defaultImagePruning;
     const batch = config.strategy === "batch";
-    const parameters = `上限 ${number(config.limit)} 张` + (batch ? ` · 每批 ${number(config.batch_size)} 张` : "");
-    return `${config.enabled ? "已启用" : "已关闭"} · ${batch ? "批量裁剪" : "滑动窗口"}<div class="sub">${parameters}</div>`;
+    const parameters = t("上限 {0} 张", number(config.limit)) + (batch ? t(" · 每批 {0} 张", number(config.batch_size)) : "");
+    return `${config.enabled ? t("已启用") : t("已关闭")} · ${batch ? t("批量裁剪") : t("滑动窗口")}<div class="sub">${parameters}</div>`;
   }
   function renderModels() {
     const rows = visibleModels(), existing = new Set(snapshot.models.map(model => model.id));
     for (const id of selectedModels) if (!existing.has(id)) selectedModels.delete(id);
-    $("modelCount").textContent = `${snapshot.models.filter(model => model.enabled).length} 个已启用 · ${rows.length} 个映射`;
+    $("modelCount").textContent = t("{0} 个已启用 · {1} 个映射", snapshot.models.filter(model => model.enabled).length, rows.length);
     $("modelRows").innerHTML = rows.length ? rows.map(model => {
       const key = snapshot.keys.find(item => item.id === model.key_id);
-      return `<tr><td><input type="checkbox" data-select-model="${escapeHTML(model.id)}" aria-label="选择 ${escapeHTML(model.client_model)}" ${selectedModels.has(model.id) ? "checked" : ""}></td><td class="mono model-cell">${escapeHTML(model.client_model)}</td><td class="mono model-cell">${escapeHTML(model.upstream_model)}</td><td class="mono">${escapeHTML(model.thinking_map || "自动传递")}</td><td class="nowrap">${imagePruningCell(model.image_pruning)}</td><td>${escapeHTML(key?.label || "自动选择")}</td><td><button class="switch" role="switch" aria-label="启用 ${escapeHTML(model.client_model)}" aria-checked="${model.enabled}" data-toggle-model="${escapeHTML(model.id)}" type="button"><span class="switch-track"></span>${model.enabled ? "已启用" : "未启用"}</button></td><td><div class="actions"><button class="btn small" data-edit-model="${escapeHTML(model.id)}" type="button">编辑</button><button class="btn small btn-danger" data-delete-model="${escapeHTML(model.id)}" type="button">删除</button></div></td></tr>`;
-    }).join("") : '<tr><td colspan="8" class="empty"><strong>暂无匹配映射</strong>拉取上游目录后，添加需要使用的模型。</td></tr>';
-    $("catalogHint").textContent = `目录中有 ${snapshot.catalog.length} 个模型。拉取目录后，添加需要使用的映射，客户端使用“请求模型”名称。`;
+      return `<tr><td><input type="checkbox" data-select-model="${escapeHTML(model.id)}" aria-label="${escapeHTML(t("选择 {0}", model.client_model))}" ${selectedModels.has(model.id) ? "checked" : ""}></td><td class="mono model-cell">${escapeHTML(model.client_model)}</td><td class="mono model-cell">${escapeHTML(model.upstream_model)}</td><td class="mono">${escapeHTML(model.thinking_map || t("自动传递"))}</td><td class="nowrap">${imagePruningCell(model.image_pruning)}</td><td>${escapeHTML(key?.label || t("自动选择"))}</td><td><button class="switch" role="switch" aria-label="${escapeHTML(t("启用 {0}", model.client_model))}" aria-checked="${model.enabled}" data-toggle-model="${escapeHTML(model.id)}" type="button"><span class="switch-track"></span>${model.enabled ? t("已启用") : t("未启用")}</button></td><td><div class="actions"><button class="btn small" data-edit-model="${escapeHTML(model.id)}" type="button">${t("编辑")}</button><button class="btn small btn-danger" data-delete-model="${escapeHTML(model.id)}" type="button">${t("删除")}</button></div></td></tr>`;
+    }).join("") : `<tr><td colspan="8" class="empty"><strong>${t("暂无匹配映射")}</strong>${t("拉取上游目录后，添加需要使用的模型。")}</td></tr>`;
+    $("catalogHint").textContent = t("目录中有 {0} 个模型。拉取目录后，添加需要使用的映射，客户端使用“请求模型”名称。", snapshot.catalog.length);
     updateSelection();
   }
   function updateSelection() {
     const rows = visibleModels(), selected = rows.filter(model => selectedModels.has(model.id)).length;
     $("selectModels").checked = rows.length > 0 && selected === rows.length;
     $("selectModels").indeterminate = selected > 0 && selected < rows.length;
-    $("selectionCount").textContent = `已选 ${selectedModels.size} 项`;
+    $("selectionCount").textContent = t("已选 {0} 项", selectedModels.size);
     $("enableSelected").disabled = selectedModels.size === 0;
     $("disableSelected").disabled = selectedModels.size === 0;
   }
   async function publishModels() {
     if (publishing) return;
     publishing = true;
-    $("publishNotice").classList.remove("hidden"); $("publishText").textContent = "正在同步模型到 CPA…"; $("retryPublish").disabled = true;
+    $("publishNotice").classList.remove("hidden"); setText($("publishText"), "正在同步模型到 CPA…"); $("retryPublish").disabled = true;
     try {
       let requestedRevision = snapshot.models_revision;
       await request("/v0/management/plugins/mistral-bridge/config", jsonOptions("PATCH", { models_revision: requestedRevision }));
@@ -692,7 +736,7 @@
         }
       }
       throw new Error("映射已保存，CPA 模型列表尚未完成同步，请点击重新同步");
-    } catch (error) { $("publishText").textContent = error.message; $("publishNotice").classList.remove("hidden"); }
+    } catch (error) { setError($("publishText"), error.message); $("publishNotice").classList.remove("hidden"); }
     finally { publishing = false; $("retryPublish").disabled = false; }
   }
   async function modelMutation(path, options) {
@@ -708,21 +752,21 @@
     $("imagePruningBatch").value = pruning.batch_size;
     $("imagePruningToggle").setAttribute("aria-checked", String(pruning.enabled));
     updateImagePruningFields();
-    $("modelDialogTitle").textContent = model ? "编辑模型映射" : "添加模型映射";
+    setText($("modelDialogTitle"), model ? "编辑模型映射" : "添加模型映射");
     $("modelError").textContent = ""; $("modelDialog").showModal();
   }
   function updateImagePruningFields() {
     const toggle = $("imagePruningToggle");
     const enabled = toggle.getAttribute("aria-checked") === "true";
     const batch = $("imagePruningStrategy").value === "batch";
-    toggle.lastElementChild.textContent = enabled ? "已启用" : "已关闭";
+    toggle.lastElementChild.textContent = enabled ? t("已启用") : t("已关闭");
     $("imagePruningFields").hidden = !enabled;
     $("imagePruningLimit").disabled = !enabled;
     $("imagePruningStrategy").disabled = !enabled;
     $("imagePruningBatchField").hidden = !batch;
     $("imagePruningBatch").disabled = !enabled || !batch;
     $("imagePruningBatch").max = $("imagePruningLimit").value;
-    $("imagePruningHint").textContent = batch ? "超限时整批省略最早的图片，后续追加图片可沿用同一段历史前缀。" : "超限时逐张省略最早的图片，始终保留上限内最新的图片。";
+    $("imagePruningHint").textContent = batch ? t("超限时整批省略最早的图片，后续追加图片可沿用同一段历史前缀。") : t("超限时逐张省略最早的图片，始终保留上限内最新的图片。");
   }
   $("imagePruningToggle").addEventListener("click", event => {
     const toggle = event.currentTarget;
@@ -759,7 +803,7 @@
       if (id && index < 0) throw new Error("此规则已被删除，请重新添加");
       if (index < 0) rules.push(rule); else rules[index] = rule;
       await saveRequestEdit({ rules }); $("requestRuleDialog").close();
-    } catch (error) { $("requestRuleError").textContent = error.message; }
+    } catch (error) { setError($("requestRuleError"), error.message); }
   });
   $("requestPreviewForm").addEventListener("submit", event => {
     event.preventDefault();
@@ -775,7 +819,7 @@
         $("requestPreviewText").textContent = previewResultText;
         setPreviewResultMode(previewResultMode);
         $("requestPreviewResult").classList.remove("hidden");
-      } catch (error) { if (run === previewRun) $("requestPreviewError").textContent = error instanceof SyntaxError ? "输入请求体或标头不是合法 JSON" : error.message; }
+      } catch (error) { if (run === previewRun) setText($("requestPreviewError"), () => error instanceof SyntaxError ? t("输入请求体或标头不是合法 JSON") : systemMessage(error.message)); }
     });
   });
   Object.values(previewInputs).forEach(fields => $(fields.input).addEventListener("input", previewInputChanged));
@@ -802,7 +846,7 @@
     await busy(form.querySelector('[type="submit"]'), async () => {
       $("poolProxyError").textContent="";
       try { await api("/proxies",jsonOptions(id ? "PATCH" : "POST",{id,name:$("poolProxyName").value.trim(),url:$("poolProxyUrl").value.trim()})); }
-      catch(error) {$("poolProxyError").textContent=error.message;return;}
+      catch(error) {setError($("poolProxyError"), error.message);return;}
       $("poolProxyDialog").close();await loadState();notify("代理已保存");
     });
   });
@@ -820,7 +864,7 @@
       $("keyError").textContent = "";
       let key;
       try { key = await api("/keys", jsonOptions(id ? "PATCH" : "POST", input)); }
-      catch (error) { $("keyError").textContent = error.message; return; }
+      catch (error) { setError($("keyError"), error.message); return; }
       form.reset(); $("keyDialog").close(); notify(id ? "凭证已更新" : "凭证已添加");
       await loadState(); refreshKeyQuota(key.id, false);
     });
@@ -839,7 +883,7 @@
     await busy(form.querySelector('[type="submit"]'), async () => {
       $("modelError").textContent = "";
       try { await api("/models", jsonOptions("POST", model)); }
-      catch (error) { $("modelError").textContent = error.message; return; }
+      catch (error) { setError($("modelError"), error.message); return; }
       $("modelDialog").close(); invalidatePreviewResult(); await loadState(); await publishModels();
     });
   });
@@ -847,7 +891,7 @@
   $("addModel").addEventListener("click", () => openMapping());
   $("debugModeToggle").addEventListener("click", event => {
     const enabled = !snapshot.debug_mode;
-    if (enabled && !confirm("调试模式会保存原始请求、执行器输入及完整的上游请求和响应，其中可能包含提示词及模型输出。认证信息会脱敏，最多保留最近 100 条或 256 MiB。继续启用？")) return;
+    if (enabled && !confirm(t("调试模式会保存原始请求、执行器输入及完整的上游请求和响应，其中可能包含提示词及模型输出。认证信息会脱敏，最多保留最近 100 条或 256 MiB。继续启用？"))) return;
     busy(event.currentTarget, async () => {
       await api("/debug", jsonOptions("PATCH", { enabled }));
       await loadState(); await loadLogs();
@@ -855,7 +899,7 @@
     });
   });
   $("clearDebugLogs").addEventListener("click", event => {
-    if (!confirm("清除已保存的全部调试明细？普通请求日志会保留。")) return;
+    if (!confirm(t("清除已保存的全部调试明细？普通请求日志会保留。"))) return;
     busy(event.currentTarget, async () => {
       await api("/debug", { method: "DELETE" });
       await loadLogs();
@@ -873,7 +917,7 @@
     const key = [...snapshot.keys].filter(item => item.enabled).sort((a, b) => (b.priority || 0) - (a.priority || 0))[0];
     if (!key) { showView("keys"); openKey(); return; }
     await api("/models/sync", jsonOptions("POST", { key_id: key.id })); await loadState();
-    notify(`已拉取 ${snapshot.catalog.length} 个上游模型`);
+    notify(() => t("已拉取 {0} 个上游模型", snapshot.catalog.length));
   }));
   $("selectModels").addEventListener("change", event => {
     visibleModels().forEach(model => event.currentTarget.checked ? selectedModels.add(model.id) : selectedModels.delete(model.id)); renderModels();
@@ -927,11 +971,11 @@
     });
   });
   $("clearRequestLogs").addEventListener("click", event => {
-    if (!confirm("清空请求日志及调试明细？历史用量统计会保留。")) return;
+    if (!confirm(t("清空请求日志及调试明细？历史用量统计会保留。"))) return;
     busy(event.currentTarget, async () => { await api("/logs", { method: "DELETE" }); await loadLogs(); notify("请求与调试明细已清空"); });
   });
   $("resetUsage").addEventListener("click", event => {
-    if (!confirm("永久删除全部历史用量统计并开始新的统计周期？保留的旧请求明细不会重新累计。")) return;
+    if (!confirm(t("永久删除全部历史用量统计并开始新的统计周期？保留的旧请求明细不会重新累计。"))) return;
     busy(event.currentTarget, async () => { await api("/stats", { method: "DELETE" }); await loadUsage(); notify("已开始新的统计周期"); });
   });
   const reloadFirstPage = () => { page = 1; loadLogs().catch(showError); };
@@ -975,35 +1019,35 @@
       if (range !== "custom") reloadFirstPage();
     }
     if (data.editProxy) openPoolProxy(snapshot.proxies.find(proxy => proxy.id === data.editProxy));
-    if (data.deleteProxy && confirm("删除此代理？仍被绑定的代理需要先解除绑定。")) busy(button,async () => {await api("/proxies",jsonOptions("DELETE",{id:data.deleteProxy}));await loadState();notify("代理已删除");});
+    if (data.deleteProxy && confirm(t("删除此代理？仍被绑定的代理需要先解除绑定。"))) busy(button,async () => {await api("/proxies",jsonOptions("DELETE",{id:data.deleteProxy}));await loadState();notify("代理已删除");});
     if (data.editKey) openKey(snapshot.keys.find(key => key.id === data.editKey));
     if (data.quotaKey) refreshKeyQuota(data.quotaKey, true);
     if (data.channelKey) switchKeyChannel(data.channelKey, data.channel);
-    if (data.testKey) busy(button, async () => { const result = await api("/keys/test", jsonOptions("POST", { id: data.testKey })); notify(`连接成功，可用 ${result.model_count} 个模型`); });
+    if (data.testKey) busy(button, async () => { const result = await api("/keys/test", jsonOptions("POST", { id: data.testKey })); notify(() => t("连接成功，可用 {0} 个模型", result.model_count)); });
     if (data.toggleKey) busy(button, async () => {
       const key = snapshot.keys.find(key => key.id === data.toggleKey);
       await api("/keys/toggle", jsonOptions("PATCH", { id: key.id, enabled: !key.enabled })); await loadState();
     });
-    if (data.deleteKey && confirm("删除此凭证？绑定它的模型将改为自动选择凭证。")) busy(button, async () => { await api("/keys/delete", jsonOptions("DELETE", { id: data.deleteKey })); await loadState(); notify("凭证已删除"); });
+    if (data.deleteKey && confirm(t("删除此凭证？绑定它的模型将改为自动选择凭证。"))) busy(button, async () => { await api("/keys/delete", jsonOptions("DELETE", { id: data.deleteKey })); await loadState(); notify("凭证已删除"); });
     if (data.editModel) openMapping(snapshot.models.find(model => model.id === data.editModel));
     if (data.toggleModel) busy(button, () => {
       const model = snapshot.models.find(item => item.id === data.toggleModel);
       return modelMutation("/models", jsonOptions("PATCH", { ids: [model.id], enabled: !model.enabled }));
     });
-    if (data.deleteModel && confirm("删除此模型映射并从 CPA 模型列表移除？")) busy(button, () => modelMutation("/models/delete", jsonOptions("DELETE", { id: data.deleteModel })));
+    if (data.deleteModel && confirm(t("删除此模型映射并从 CPA 模型列表移除？"))) busy(button, () => modelMutation("/models/delete", jsonOptions("DELETE", { id: data.deleteModel })));
     if (data.ruleEdit) openRequestRule(snapshot.request_edit.rules.find(rule => rule.id === data.ruleEdit));
     if (data.ruleToggle) busy(button, () => changeRequestRule(data.ruleToggle, "toggle"));
     if (data.ruleUp) busy(button, () => changeRequestRule(data.ruleUp, "up"));
     if (data.ruleDown) busy(button, () => changeRequestRule(data.ruleDown, "down"));
-    if (data.ruleDelete && confirm("删除此请求编辑规则？")) busy(button, () => changeRequestRule(data.ruleDelete, "delete"));
+    if (data.ruleDelete && confirm(t("删除此请求编辑规则？"))) busy(button, () => changeRequestRule(data.ruleDelete, "delete"));
     if (data.previewImport) busy(button, async () => {
       $("previewDebugError").textContent = "";
       try { await importPreviewDebugRecord(data.previewImport, data.previewKind); }
-      catch (error) { $("previewDebugError").textContent = error.message; }
+      catch (error) { setError($("previewDebugError"), error.message); }
     });
     if (data.jsonInput) {
       try { setPreviewInputMode(data.jsonInput, data.jsonMode); $("requestPreviewError").textContent = ""; }
-      catch (error) { $("requestPreviewError").textContent = error instanceof SyntaxError ? "请先修正输入 JSON，再切换折叠视图" : error.message; }
+      catch (error) { setText($("requestPreviewError"), () => error instanceof SyntaxError ? t("请先修正输入 JSON，再切换折叠视图") : systemMessage(error.message)); }
     }
     if (data.formatJson) {
       try {
@@ -1011,11 +1055,28 @@
         $(fields.input).value = BridgeJSON.format($(fields.input).value);
         if (!$(fields.structured).classList.contains("hidden")) setPreviewInputMode(data.formatJson, "tree");
         $("requestPreviewError").textContent = "";
-      } catch (error) { $("requestPreviewError").textContent = error instanceof SyntaxError ? "输入 JSON 无效，无法格式化" : error.message; }
+      } catch (error) { setText($("requestPreviewError"), () => error instanceof SyntaxError ? t("输入 JSON 无效，无法格式化") : systemMessage(error.message)); }
     }
     if (data.jsonOutputMode) setPreviewResultMode(data.jsonOutputMode);
     if (data.jsonExpand) jsonViews.get(data.jsonExpand)?.expandAll();
     if (data.jsonCollapse) jsonViews.get(data.jsonCollapse)?.collapseAll();
+  });
+  BridgeI18n.start(() => {
+    if (snapshot.request_edit) {
+      renderRequestEdit(); renderProxy(); renderKeys(); renderModels(); renderMappingKeys();
+    }
+    if (lastUsage) renderUsage(lastUsage);
+    if (lastLogs) {
+      const expanded = Array.from($("logRows").querySelectorAll("details"), item => item.open);
+      renderLogs(lastLogs);
+      $("logRows").querySelectorAll("details").forEach((item, index) => { item.open = expanded[index]; });
+    }
+    if (retentionSettings) renderRetention();
+    if (lastDebugRecords) renderDebugRecords(lastDebugRecords);
+    if ($("keyDialog").open) renderKeyProxyOptions($("keyProxy").dataset.initial === "native", $("keyProxy").value);
+    if ($("requestRuleDialog").open) updateRequestRuleFields();
+    if ($("modelDialog").open) updateImagePruningFields();
+    if ($("debugDialog").open) renderDebugPane();
   });
   if (managementKey) connect(); else showAuth();
 })();

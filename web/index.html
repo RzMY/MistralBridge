@@ -7,7 +7,7 @@
 <style>/* BRIDGE_STYLES */</style>
 </head>
 <body>
-<div id="authGate" class="auth-gate hidden"><section class="panel"><img class="auth-logo" src="BRIDGE_LOGO_URI" alt="Mistral Bridge" width="48" height="48"><h1>Mistral Bridge</h1><p>从 CPAMP 面板打开可使用当前管理会话。</p><form id="authForm"><div class="field"><label for="managementKey">管理密钥</label><input id="managementKey" type="password" autocomplete="current-password" required></div><button class="btn btn-primary" type="submit">连接控制台</button><p id="authError" class="form-error" role="alert"></p></form></section></div>
+<div id="authGate" class="auth-gate hidden"><section class="panel"><img class="auth-logo" src="BRIDGE_LOGO_URI" alt="Mistral Bridge" width="48" height="48"><h1>Mistral Bridge</h1><p>从 CPA 或 CPAMP 面板打开可使用当前管理会话。</p><form id="authForm"><div class="field"><label for="managementKey">管理密钥</label><input id="managementKey" type="password" autocomplete="current-password" required></div><button class="btn btn-primary" type="submit">连接控制台</button><p id="authError" class="form-error" role="alert"></p></form></section></div>
 <div id="app" class="shell hidden">
 <header class="plugin-head"><img class="brand-mark" src="BRIDGE_LOGO_URI" alt="" width="34" height="34"><h1 class="brand-name">Mistral Bridge</h1></header>
 <nav class="plugin-nav" role="tablist" aria-label="插件视图">
@@ -117,11 +117,11 @@
 </div>
 <details id="requestPreviewPanel" class="panel edit-panel preview-panel"><summary>预览请求编辑</summary>
 <p class="hint">使用已保存的规则预览。填写映射中的请求模型名可预览图片裁剪及省略位置。实际发送时还会应用上游模型名、凭证和使用渠道。</p>
-<div class="preview-import"><div class="actions"><button class="btn" id="choosePreviewDebug" type="button">从调试记录导入</button><span id="previewDebugSource" class="hint" role="status">默认导入协议转换和请求编辑前的真实原始请求。</span><button class="btn small hidden" id="importExecutorForPreview" type="button">导入执行器输入</button></div><p class="hint">调试模式同步保存原始请求、CPA 转换后的执行器输入及实际上游请求，认证信息脱敏。默认导入原始请求，保留映射和自动丢弃前的字段；</p></div>
+<div class="preview-import"><div class="actions"><button class="btn" id="choosePreviewDebug" type="button">从调试记录导入</button><span id="previewDebugSource" class="hint" role="status">默认导入协议转换和请求编辑前的真实原始请求。</span><button class="btn small hidden" id="importExecutorForPreview" type="button">导入执行器输入</button></div><p class="hint">调试模式同步保存原始请求、CPA 转换后的执行器输入及实际上游请求，认证信息脱敏。默认导入原始请求，保留映射和自动丢弃前的字段。</p></div>
 <form id="requestPreviewForm"><div class="edit-columns">
 <div class="field json-input"><div class="json-input-heading"><label for="previewRequestBody">输入请求体（JSON）</label><div class="actions"><button class="btn small" data-format-json="body" type="button" aria-label="格式化请求体 JSON">格式化</button><div class="segments"><button data-json-input="body" data-json-mode="edit" type="button" aria-pressed="true">编辑</button><button data-json-input="body" data-json-mode="tree" type="button" aria-pressed="false">折叠视图</button></div></div></div><textarea id="previewRequestBody" rows="10" spellcheck="false" required>{
   "model": "mistral-small",
-  "messages": [{"role": "user", "content": "你好"}],
+  "messages": [{"role": "user", "content": "2 + 2?"}],
   "max_completion_tokens": 128,
   "seed": 42
 }</textarea><div id="previewBodyStructured" class="hidden"><div class="json-toolbar"><button class="btn small" data-json-expand="body" type="button" aria-label="展开请求体全部字段">全部展开</button><button class="btn small" data-json-collapse="body" type="button" aria-label="折叠请求体全部字段">全部折叠</button></div><div id="previewBodyTree" class="json-tree" aria-label="输入请求体折叠视图" tabindex="0"></div></div></div>
@@ -171,6 +171,8 @@
 <dialog id="previewDebugDialog" class="preview-debug-dialog" aria-labelledby="previewDebugTitle"><div class="dialog-head"><h2 id="previewDebugTitle">选择真实调试请求</h2><button type="button" class="x-button" data-close="previewDebugDialog" aria-label="关闭调试记录选择器">×</button></div><div class="dialog-body"><div class="toolbar"><input id="previewDebugSearch" class="search" type="search" aria-label="搜索可导入的调试请求" placeholder="搜索请求模型、上游模型、凭证、状态码或 ID"><label for="previewDebugKind">导入内容</label><select id="previewDebugKind"><option value="original_request">原始请求（默认）</option><option value="executor_request">执行器输入（CPA 转换后）</option><option value="upstream_request">上游请求（编辑后）</option></select><button id="refreshPreviewDebug" class="btn" type="button">刷新记录</button></div><p class="hint">原始请求保留映射、丢弃和协议转换前的字段。未开启调试或旧版记录未保存的来源无法导入；可切换其他来源查看已有快照。</p><p id="previewDebugError" class="form-error" role="alert"></p><div class="table-wrap"><table class="preview-debug-table"><thead><tr><th>时间 / 请求 ID</th><th>请求模型 / 上游模型</th><th>凭证 / 模式</th><th>结果 / 原始记录</th><th>操作</th></tr></thead><tbody id="previewDebugRows"></tbody></table></div><div class="pager"><span id="previewDebugCount" class="retention">0 条调试记录</span><button id="previewDebugPrev" class="btn" type="button">上一页</button><span id="previewDebugPage">第 1 页，共 1 页</span><button id="previewDebugNext" class="btn" type="button">下一页</button></div></div></dialog>
 <dialog id="debugDialog" class="debug-dialog"><div class="dialog-head"><div><h2>请求调试明细</h2><div class="sub" id="debugSummary"></div></div><button type="button" class="x-button" data-close="debugDialog" aria-label="关闭">×</button></div><div class="debug-dialog-body"><div class="debug-dialog-toolbar"><div class="segments"><button type="button" data-debug-pane="original_request" aria-pressed="true">原始请求</button><button type="button" data-debug-pane="executor_request" aria-pressed="false">执行器输入</button><button type="button" data-debug-pane="request" aria-pressed="false">上游请求</button><button type="button" data-debug-pane="response" aria-pressed="false">上游响应</button></div><div class="actions"><button class="btn small" id="importOpenDebug" type="button">导入原始请求预览</button><button class="btn small" id="copyDebug" type="button">复制内容</button></div></div><pre id="debugOutput" class="debug-output" tabindex="0"></pre></div></dialog>
 <div class="toast hidden" id="toast" role="status"></div>
+<script id="englishMessages" type="application/json">/* BRIDGE_EN_MESSAGES */</script>
+<script>/* BRIDGE_I18N_SCRIPT */</script>
 <script>/* BRIDGE_JSON_SCRIPT */</script>
 <script>/* BRIDGE_CHART_SCRIPT */
 /* BRIDGE_SCRIPT */</script>

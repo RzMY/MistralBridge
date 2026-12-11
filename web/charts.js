@@ -4,6 +4,8 @@
   else root.BridgeCharts = charts;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
+  const i18n = typeof module === "object" && module.exports ? require("./i18n.js") : BridgeI18n;
+  const { t } = i18n;
   const DAY = 86400000;
   const fields = ["requests", "success", "errors", "input_tokens", "output_tokens", "total_tokens"];
   const dateNumber = value => {
@@ -12,7 +14,7 @@
     return Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === value ? n : NaN;
   };
   const dateText = value => new Date(value).toISOString().slice(0, 10);
-  const number = value => Number(value || 0).toLocaleString("zh-CN");
+  const number = value => Number(value || 0).toLocaleString(i18n.locale);
 
   // Aggregate the entire selected interval into at most 60 equal calendar
   // buckets. Missing dates stay identifiable as no records, not known zero use.
@@ -60,7 +62,7 @@
 
   function seriesBuckets(series, options) {
     if (options.granularity !== "hour") return buckets(series.map(row => ({ ...row, day: row.label })));
-    const clock = value => new Intl.DateTimeFormat("zh-CN", { timeZone: options.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
+    const clock = value => new Intl.DateTimeFormat(i18n.locale, { timeZone: options.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
     return series.map(row => ({ ...row, from: clock(row.start), to: clock(row.end), samples: row.requests, detailLabel: row.label }));
   }
 
@@ -76,13 +78,13 @@
     const data = options.series ? seriesBuckets(daily, options) : buckets(daily, options);
     if (!data.length) {
       const empty = document.createElement("div");
-      empty.className = "chart-empty"; empty.textContent = "暂无可绘制的日期数据";
+      empty.className = "chart-empty"; empty.textContent = t("暂无可绘制的日期数据");
       container.append(empty); return;
     }
     const requests = options.metric === "requests";
     const series = requests ? ["requests"] : ["total_tokens"];
     const classes = requests ? ["chart-success"] : ["chart-input"];
-    const label = requests ? "请求趋势" : options.granularity === "hour" ? "分时 Token" : "Token 用量";
+    const label = t(requests ? "请求趋势" : options.granularity === "hour" ? "分时 Token" : "Token 用量");
     const width = 640, height = 240, left = 58, right = 12, top = 18, bottom = 36;
     const plotWidth = width - left - right, plotHeight = height - top - bottom;
     const max = Math.max(1, ...data.map(row => row[series[0]]));
@@ -95,12 +97,12 @@
       if (text != null) node.textContent = text;
       return node;
     }
-    const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, "aria-label": `${label}，${data[0].from} 至 ${data[data.length - 1].to}（${options.timezone || "UTC"}）` });
-    const short = value => value >= 1e8 ? `${+(value / 1e8).toFixed(1)}亿` : value >= 1e4 ? `${+(value / 1e4).toFixed(1)}万` : `${+value.toFixed(1)}`;
+    const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, "aria-label": t("{0}，{1} 至 {2}（{3}）", label, data[0].from, data[data.length - 1].to, options.timezone || "UTC") });
+    const compact = new Intl.NumberFormat(i18n.locale, { notation: "compact", maximumFractionDigits: 1 });
     for (let i = 0; i <= 4; i++) {
       const y = top + plotHeight * i / 4;
       svg.append(svgNode("line", { x1: left, y1: y, x2: width - right, y2: y, class: "chart-grid" }));
-      svg.append(svgNode("text", { x: left - 10, y: y + 4, "text-anchor": "end", class: "chart-axis" }, short(ceiling * (4 - i) / 4)));
+      svg.append(svgNode("text", { x: left - 10, y: y + 4, "text-anchor": "end", class: "chart-axis" }, compact.format(ceiling * (4 - i) / 4)));
     }
     const tooltip = document.createElement("div");
     tooltip.className = "chart-tooltip"; tooltip.hidden = true;
@@ -108,8 +110,8 @@
     const labelIndices = new Set([0, Math.floor((data.length - 1) / 2), data.length - 1]);
     for (let i = 0; i < data.length; i++) {
       const row = data[i], x = left + slot * (i + .5);
-      const date = row.from === row.to ? row.from : `${row.from} 至 ${row.to}`;
-      const detail = `${row.detailLabel || date}\n${requests ? "总请求数" : "总 Token"} ${number(row[series[0]])}`;
+      const date = row.from === row.to ? row.from : t("{0} 至 {1}", row.from, row.to);
+      const detail = `${row.detailLabel || date}\n${t(requests ? "总请求数" : "总 Token")} ${number(row[series[0]])}`;
       const group = svgNode("g", { tabindex: "0", role: "img", "aria-label": detail, class: "chart-column" });
       group.append(svgNode("rect", { x: x - slot / 2, y: top, width: slot, height: plotHeight, class: "chart-hit" }));
       let y = top + plotHeight;

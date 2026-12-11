@@ -27,8 +27,8 @@ Mistral Bridge is a native dynamic-library plugin for CLIProxyAPI (CPA). It adap
 - **Request logs** filter by model, result, credential, reasoning effort, and time range, with request counts, tokens, cache hit rate, and generation speed.
 - **Request debugging** captures the true original request before CPA protocol translation, the translated executor input before plugin editing, and the complete upstream request and response. Credentials are redacted. The latest 100 exchanges can be compared in the request log, with the original request imported into the editor preview by default.
 - **Request editing** maps common OpenAI, Responses, Claude, and Gemini parameters through an independent switch enabled by default. Custom rules set, copy, move, or delete body and header fields. A separate automatic cleanup switch removes remaining unsupported fields and shows discarded paths and value summaries in request logs. Includes ordering, individual toggles, JSON Pointer array wildcards, importing saved redacted debug requests, and an offline preview with lossless JSON formatting and collapsible fields. See the [configuration guide (Chinese)](docs/request-edit.md).
-- **Independent proxy** supports HTTP, HTTPS, SOCKS5, and SOCKS5H URLs, including username and password, in the **代理设置** (Proxy settings) tab. Chat, streaming, credential tests, catalog fetches, and quota queries use this proxy when configured. Leaving it empty preserves CPA's HTTP transport and proxy settings.
-- **Panel integration** reuses saved same-origin CPA / CPAMP management sessions and follows CPAMP's light and dark themes.
+- **Independent proxy** supports HTTP, HTTPS, SOCKS5, and SOCKS5H URLs, including username and password, in the **Proxy settings** tab. Chat, streaming, credential tests, catalog fetches, and quota queries use this proxy when configured. Leaving it empty preserves CPA's HTTP transport and proxy settings.
+- **Panel integration** reuses saved same-origin CPA / CPAMP management sessions, switches between English and Simplified Chinese with the panel, and follows CPAMP's light and dark themes. The standalone console uses the panel’s saved language when available, then the browser language.
 
 ## Interface Preview
 
@@ -70,8 +70,8 @@ Linux release packages use Ubuntu 22.04 as their build baseline and support glib
 ### First use
 
 1. Open **Mistral Bridge** from the CPA / CPAMP sidebar. The standalone console path is `/v0/resource/plugins/mistral-bridge/console`.
-2. Go to **凭证管理 → 添加凭证** (Credentials → Add credential) and enter a Mistral key. The default API URL is `https://api.mistral.ai/v1`.
-3. Open **模型映射** (Model mappings), click **拉取目录** (Fetch catalog), then **添加映射** (Add mapping). Select an upstream model, enter the request model name, and save. New mappings are enabled by default. Use the status switch in the list to disable or enable a mapping later.
+2. Go to **Credentials → Add credential** and enter a Mistral key. The default API URL is `https://api.mistral.ai/v1`.
+3. Open **Model mappings**, click **Fetch catalog**, then **Add mapping**. Select an upstream model, enter the request model name, and save. New mappings are enabled by default. Use the status switch in the list to disable or enable a mapping later.
 4. Wait for confirmation that CPA's model list has synchronized. Configure your client with CPA's API URL and client API key, then select the request model you configured.
 
 A fresh installation starts with empty credentials, catalog, mappings, and logs. Fetching the catalog updates upstream choices. Enabled mappings determine which models clients can use. When opening the console directly, connect with the management key for that panel.
@@ -98,9 +98,9 @@ Request model names are used directly in CPA's model list and API calls. CPA sel
 
 A reasoning-effort mapping can use `high=medium, low=none`. Leaving it empty forwards the requested effort. Supported values depend on the upstream model.
 
-Each model mapping has an **超限时丢弃图片** (Prune excess images) switch, off by default. Enabling it sets a default limit of 20 images per request. Batch pruning drops the oldest images in groups of 10 by default. Requests with 21 through 30 images omit the same first 10, so appending images can reuse the prompt prefix. At 31 images, the first 20 are omitted. The sliding window strategy drops just enough to meet the limit. The mappings table shows the settings, and previews and request logs list pruned image positions.
+Each model mapping has an **Prune excess images** switch, off by default. Enabling it sets a default limit of 20 images per request. Batch pruning drops the oldest images in groups of 10 by default. Requests with 21 through 30 images omit the same first 10, so appending images can reuse the prompt prefix. At 31 images, the first 20 are omitted. The sliding window strategy drops just enough to meet the limit. The mappings table shows the settings, and previews and request logs list pruned image positions.
 
-Open **请求编辑** (Request editing) to configure input transformations. For example, `seed` maps to `random_seed` and `max_completion_tokens` maps to `max_tokens`, preserving an existing non-null native value. Custom rules run after builtin mappings, before model and reasoning mappings, credentials, and request channels. Both completion paths use the same rules; saved changes apply without restarting. Incoming headers are rule sources and are only forwarded when explicitly set or copied by a rule.
+Open **Request editing** to configure input transformations. For example, `seed` maps to `random_seed` and `max_completion_tokens` maps to `max_tokens`, preserving an existing non-null native value. Custom rules run after builtin mappings, before model and reasoning mappings, credentials, and request channels. Both completion paths use the same rules; saved changes apply without restarting. Incoming headers are rule sources and are only forwarded when explicitly set or copied by a rule.
 
 ## Quotas, logs, and data
 
@@ -124,7 +124,7 @@ State is stored at `<auth-dir>/plugin-data/mistral-bridge/state.json`, with requ
 
 `state.json` contains upstream keys. The console displays masked values. Persist the plugin and data directories when using containers. To repeat first-time setup, stop CPA, back up and move this plugin's data directory, then start CPA again.
 
-The proxy URL is stored in the same `state.json` as `proxy_url` and applies to new requests after saving. Click **沿用 CPA 配置** (Use CPA configuration), or clear the URL and save, to restore CPA's HTTP callbacks. Independent proxy mode retains the plugin's request logs and debug details, while upstream requests bypass CPA's `host.http` callbacks.
+The proxy URL is stored in the same `state.json` as `proxy_url` and applies to new requests after saving. Click **Use CPA settings**, or clear the URL and save, to restore CPA's HTTP callbacks. Independent proxy mode retains the plugin's request logs and debug details, while upstream requests bypass CPA's `host.http` callbacks.
 
 Each key is automatically registered as a native CPA credential. CPA owns credential selection, weights, priority, retries and upstream cooldown; the plugin uses only the selected auth. Same-name models can participate alongside other providers. See [native integration](docs/native-cpa.md).
 
@@ -185,4 +185,4 @@ Thanks to CPA for the plugin runtime, magpie for the Mistral protocol reference,
 
 The project icon adds a bridge element to Mistral's pixel mark to identify this community plugin. The Mistral name and original mark belong to Mistral. [Brand assets](https://mistral.ai/brand/)
 
-Per-credential proxy pools are available under **代理设置** (Proxy settings). Bind a named proxy or direct connection in the credential editor. Credential overrides take precedence over the plugin default, then CPA global policy. Pool bindings synchronize to native CPA credentials; manual CPA proxy edits relinquish pool ownership and survive unrelated edits and restarts. See [proxy pools](docs/proxy-pool.md).
+Per-credential proxy pools are available under **Proxy settings**. Bind a named proxy or direct connection in the credential editor. Credential overrides take precedence over the plugin default, then CPA global policy. Pool bindings synchronize to native CPA credentials; manual CPA proxy edits relinquish pool ownership and survive unrelated edits and restarts. See [proxy pools](docs/proxy-pool.md).

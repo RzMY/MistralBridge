@@ -42,9 +42,10 @@ jobs:
       - name: Check frontend JavaScript
         run: |
           node --check web/app.js
+          node --check web/i18n.js
           node --check web/json.js
           node --check web/charts.js
-          node --test scripts/test_json_viewer.cjs scripts/test_charts.cjs
+          node --test scripts/test_json_viewer.cjs scripts/test_charts.cjs scripts/test_i18n.cjs
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 

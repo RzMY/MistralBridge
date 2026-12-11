@@ -1,5 +1,6 @@
 // Keep numeric tokens as text: JSON.parse + JSON.stringify would round int64s.
 const BridgeJSON = (() => {
+  const i18n = typeof module === "object" && module.exports ? require("./i18n.js") : BridgeI18n;
   function parse(text) {
     if (typeof text !== "string") throw new TypeError("JSON 输入必须是文本");
     JSON.parse(text); // Validate complete JSON grammar before the token walk.
@@ -86,7 +87,9 @@ const BridgeJSON = (() => {
       details.className = "json-branch";
       const summary = document.createElement("summary");
       const open = object ? "{" : "[", close = object ? "}" : "]";
-      summary.append(prefix, span("json-punctuation", open), span("json-collapsed", ` … ${node.entries.length} ${object ? "个字段" : "项"} ${close}${comma}`));
+      const collapsed = span("json-collapsed", "");
+      i18n.setText(collapsed, () => ` … ${i18n.t(object ? "{0} 个字段" : "{0} 项", node.entries.length)} ${close}${comma}`);
+      summary.append(prefix, span("json-punctuation", open), collapsed);
       const children = document.createElement("div");
       children.className = "json-children";
       const closing = document.createElement("div");
